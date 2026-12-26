@@ -3,58 +3,73 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Agent 执行流程 · 简约版</title>
+<title>Agent 执行流程 · 遥测控制台</title>
 <style>
 :root {
-  --canvas: #fbfbfc;
-  --surface: #ffffff;
-  --subtle: #f4f4f5;
-  --border: #e5e7eb;
-  --border-strong: #d1d5db;
-  --text: #18181b;
-  --text-2: #52525b;
-  --text-3: #71717a;
-  --accent: #3b5bdb;
-  --accent-soft: #eef2ff;
-  --accent-mid: #93a7ec;
-  --success: #0f9d76;
-  --danger: #d64545;
-  --danger-soft: #fef2f2;
-  --r-sm: 4px;
-  --r-md: 8px;
+  --canvas: #060b14;
+  --canvas-grid: rgba(56, 189, 248, .055);
+  --surface: #0b1322;
+  --surface-2: #0f1a2d;
+  --subtle: #132138;
+  --border: #1c2d47;
+  --border-strong: #2b4264;
+  --text: #e6f0ff;
+  --text-2: #a8bdd8;
+  --text-3: #7b95b7;
+  --accent: #22d3ee;
+  --accent-soft: rgba(34, 211, 238, .11);
+  --accent-mid: #0e7490;
+  --accent-glow: rgba(34, 211, 238, .28);
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, .12);
+  --warning: #fbbf24;
+  --danger: #fb7185;
+  --danger-soft: rgba(251, 113, 133, .12);
+  --indigo: #818cf8;
+  --r-sm: 2px;
+  --r-md: 6px;
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-tag: 9px;
   --fs-caption: 11px;
   --fs-body: 13px;
-  --fs-title: 15px;
+  --fs-title: 13px;
+  --fs-loop: 28px;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
   margin: 0;
   overflow: hidden;
-  background: var(--canvas);
+  background-color: var(--canvas);
+  background-image:
+    linear-gradient(to right, var(--canvas-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--canvas-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
   color: var(--text);
   font: 400 var(--fs-body)/1.6 var(--font-sans);
 }
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--text-3); }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--r-sm); }
+::-webkit-scrollbar-thumb:hover { background: var(--accent-mid); }
 button { font: inherit; }
 button {
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
   color: var(--text-2);
   border-radius: var(--r-sm);
-  padding: 4px 12px;
+  padding: 5px 14px;
   cursor: pointer;
-  transition: border-color .12s, color .12s, background .12s;
+  font-size: var(--fs-caption);
+  font-family: var(--font-mono);
+  letter-spacing: .04em;
+  transition: border-color .14s, color .14s, background .14s, box-shadow .14s;
 }
-button:hover { border-color: var(--accent); color: var(--accent); }
+button:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-button:active { background: var(--subtle); }
-button:disabled { opacity: .45; cursor: not-allowed; }
+button:active { background: var(--subtle); border-color: var(--accent); }
+button:disabled { opacity: .4; cursor: not-allowed; }
 
 .app {
   height: 100vh;
@@ -65,19 +80,39 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 }
 .controlbar {
   order: 2;
-  flex: 0 0 44px;
-  display: flex; align-items: center; gap: 12px;
+  flex: 0 0 56px;
+  display: flex; align-items: center; gap: 16px;
   padding: 0 20px;
   background: var(--surface);
   border-top: 1px solid var(--border);
 }
 .controls { display: inline-flex; align-items: center; gap: 8px; }
-.stat {
-  margin-left: auto; display: flex; align-items: center; gap: 16px;
-  font-size: var(--fs-caption); color: var(--text-3); font-variant-numeric: tabular-nums;
+.live {
+  display: inline-flex; align-items: center; gap: 7px;
+  margin-right: 8px; padding-right: 14px;
+  border-right: 1px solid var(--border);
+  font: 500 var(--fs-caption) var(--font-mono);
+  letter-spacing: .12em; color: var(--text-2);
 }
-.stat strong { color: var(--text); font-weight: 500; }
-.loop-count { padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--accent); font-weight: 500; }
+.live-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 8px var(--accent-glow);
+  animation: pulse 1.8s ease-in-out infinite;
+}
+.live.paused .live-dot { background: var(--warning); box-shadow: none; animation: none; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+.stat {
+  margin-left: auto; display: flex; align-items: center; gap: 0;
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+}
+.metric {
+  display: flex; flex-direction: column; gap: 1px;
+  padding: 0 16px; border-left: 1px solid var(--border);
+}
+.metric-k { font-size: var(--fs-tag); letter-spacing: .1em; color: var(--text-3); }
+.metric-v { font-size: var(--fs-body); font-weight: 500; color: var(--text); }
+.metric-v i { color: var(--text-3); font-style: normal; }
+.metric.loop-metric .metric-v { color: var(--accent); }
 
 .workspace {
   order: 1;
@@ -91,53 +126,97 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .right-stack .panel { flex: 1 1 0; min-height: 0; }
 
 .panel {
+  position: relative;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   display: flex; flex-direction: column;
   min-width: 0; min-height: 0;
 }
+.panel::before, .panel::after {
+  content: ""; position: absolute; width: 10px; height: 10px;
+  pointer-events: none; border-color: var(--accent-mid); border-style: solid;
+}
+.panel::before { top: -1px; left: -1px; border-width: 1px 0 0 1px; border-top-left-radius: var(--r-md); }
+.panel::after { bottom: -1px; right: -1px; border-width: 0 1px 1px 0; border-bottom-right-radius: var(--r-md); }
 .panel-head {
   flex: 0 0 auto;
   display: flex; align-items: center; gap: 8px;
-  padding: 9px 14px; border-bottom: 1px solid var(--border);
-  font-size: var(--fs-body); font-weight: 600;
+  padding: 8px 14px; border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: var(--fs-title); font-weight: 600; letter-spacing: .02em;
 }
-.panel-head .hint { margin-left: auto; font-size: var(--fs-caption); font-weight: 400; color: var(--text-3); }
+.panel-idx {
+  font: 500 var(--fs-tag) var(--font-mono);
+  color: var(--accent); letter-spacing: .08em;
+}
+.panel-head .hint {
+  margin-left: auto; font-size: var(--fs-caption); font-weight: 400;
+  font-family: var(--font-mono); color: var(--text-3);
+}
 .filter-chip {
   display: none; align-items: center; gap: 4px;
-  padding: 1px 7px; border: 1px solid var(--accent-mid); border-radius: var(--r-sm);
+  padding: 1px 8px; border: 1px solid var(--accent-mid); border-radius: var(--r-sm);
   background: var(--accent-soft); color: var(--accent);
   font-size: var(--fs-caption); font-weight: 400; cursor: pointer;
 }
-.filter-chip:hover { border-color: var(--accent); }
+.filter-chip:hover { border-color: var(--accent); background: rgba(34, 211, 238, .18); }
 .filter-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.filter-chip:active { background: var(--subtle); }
 .filter-chip.show { display: inline-flex; }
-.empty { padding: 28px 12px; text-align: center; color: var(--text-3); font-size: var(--fs-caption); }
+.empty {
+  padding: 28px 12px; text-align: center; color: var(--text-3);
+  font-size: var(--fs-caption); font-family: var(--font-mono);
+}
 
-.chat-meta { flex: 0 0 auto; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: var(--fs-caption); color: var(--text-3); }
-.chat-meta-title { margin-bottom: 4px; font-size: var(--fs-caption); color: var(--text-2); font-weight: 500; }
-.chat-meta-row { display: flex; justify-content: space-between; gap: 8px; }
+.chat-meta {
+  flex: 0 0 auto; padding: 10px 14px; border-bottom: 1px solid var(--border);
+  font-size: var(--fs-caption); color: var(--text-3);
+}
+.chat-meta-title {
+  margin-bottom: 6px; font-size: var(--fs-tag); color: var(--accent);
+  font-family: var(--font-mono); letter-spacing: .12em;
+}
+.chat-meta-row { display: flex; justify-content: space-between; gap: 8px; line-height: 1.8; }
 .chat-meta-row span:last-child { color: var(--text-2); font-family: var(--font-mono); }
-.chat-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px; display: flex; flex-direction: column; gap: 16px; }
+.chat-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px; display: flex; flex-direction: column; gap: 18px; }
 .msg { max-width: 94%; }
 .msg.user { align-self: flex-end; }
 .msg.agent { align-self: flex-start; }
-.msg-role { font-size: var(--fs-caption); color: var(--text-3); margin-bottom: 4px; }
+.msg-role {
+  font: 500 var(--fs-tag) var(--font-mono); letter-spacing: .12em;
+  color: var(--text-3); margin-bottom: 4px;
+}
 .msg.user .msg-role { text-align: right; }
 .bubble { padding: 8px 11px; border-radius: var(--r-sm); font-size: var(--fs-body); line-height: 1.6; }
-.msg.user .bubble { background: var(--subtle); color: var(--text); }
+.msg.user .bubble {
+  background: var(--subtle); color: var(--text);
+  border: 1px solid var(--border); border-left: 2px solid var(--accent);
+}
 .msg.agent .bubble { background: transparent; padding: 0; color: var(--text-2); }
 .skeleton { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
-.sk-line { height: 8px; border-radius: var(--r-sm); background: var(--subtle); }
+.sk-line { height: 7px; border-radius: var(--r-sm); background: linear-gradient(90deg, var(--surface-2), var(--subtle), var(--surface-2)); }
 .sk-line.w1 { width: 82%; } .sk-line.w2 { width: 96%; } .sk-line.w3 { width: 54%; }
-.chat-status { margin-top: 10px; font-size: var(--fs-caption); color: var(--accent); display: flex; align-items: center; gap: 6px; }
-.chat-status .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.chat-status {
+  margin-top: 10px; font-size: var(--fs-caption); font-family: var(--font-mono);
+  color: var(--accent); display: flex; align-items: center; gap: 7px;
+}
+.chat-status .dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow); animation: pulse 1.8s ease-in-out infinite;
+}
 .chat-status.done { color: var(--success); }
-.chat-status.done .dot { background: var(--success); }
-.chat-divider { border-top: 1px dashed var(--border); padding-top: 10px; font-size: var(--fs-caption); color: var(--text-3); }
+.chat-status.done .dot { background: var(--success); box-shadow: none; animation: none; }
+.chat-divider {
+  border-top: 1px solid var(--border); padding-top: 10px;
+  font-size: var(--fs-caption); color: var(--text-3); font-family: var(--font-mono);
+}
 .chat-input { flex: 0 0 auto; padding: 10px 12px; border-top: 1px solid var(--border); }
-.chat-input-box { border: 1px solid var(--border); border-radius: var(--r-sm); padding: 8px 10px; color: var(--text-3); font-size: var(--fs-caption); background: var(--canvas); }
+.chat-input-box {
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  padding: 9px 10px; color: var(--text-3); font-size: var(--fs-caption);
+  font-family: var(--font-mono); background: var(--surface-2);
+}
 .chat-input-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
 .chat-placeholder { font-size: var(--fs-caption); color: var(--text-3); }
 
@@ -145,77 +224,146 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .graph-wrap { flex: 1; min-height: 0; overflow: auto; padding: 8px; position: relative; }
 .graph-wrap svg { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); min-width: 660px; }
 .edge { fill: none; stroke: var(--border-strong); stroke-width: 1.2; }
-.edge.done { stroke: #9ca3af; }
-.edge.active { stroke: var(--accent); stroke-width: 1.8; }
+.edge.done { stroke: var(--accent-mid); }
+.edge.active { stroke: var(--accent); stroke-width: 1.9; filter: url(#glow); }
 .edge.dashed { stroke-dasharray: 4 4; }
 .node { cursor: pointer; }
-.node rect.shape { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1.2; transition: fill .12s, stroke .12s; }
+.node rect.shape {
+  fill: var(--surface-2); stroke: var(--border-strong); stroke-width: 1.2;
+  transition: fill .14s, stroke .14s, filter .14s;
+}
 .node:hover rect.shape { stroke: var(--accent); }
 .node:focus-visible { outline: none; }
 .node:focus-visible rect.shape { stroke: var(--accent); stroke-width: 2; }
 .node:active rect.shape { fill: var(--accent-soft); }
 .node text.label { fill: var(--text); font-size: 13px; font-weight: 500; }
-.node text.sub { fill: var(--text-3); font-size: 11px; }
+.node text.sub { fill: var(--text-3); font-size: 11px; font-family: var(--font-mono); }
+.node text.tag {
+  fill: var(--text-3); font-size: var(--fs-tag); font-weight: 500;
+  font-family: var(--font-mono); letter-spacing: .1em;
+}
+.node circle.led { fill: var(--border-strong); transition: fill .14s; }
 .node.is-done rect.shape { fill: var(--subtle); stroke: var(--border-strong); }
 .node.is-done text.label { fill: var(--text-2); }
-.node.is-active rect.shape { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.8; }
+.node.is-done circle.led { fill: var(--success); }
+.node.is-active rect.shape {
+  fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.8; filter: url(#glow);
+}
 .node.is-active text.label { fill: var(--accent); font-weight: 600; }
+.node.is-active text.tag { fill: var(--accent); }
+.node.is-active circle.led { fill: var(--accent); filter: url(#glow); animation: pulse 1.8s ease-in-out infinite; }
 .node.is-error rect.shape { fill: var(--danger-soft); stroke: var(--danger); }
+.node.is-error circle.led { fill: var(--danger); }
 .node.is-selected rect.shape { stroke: var(--accent); stroke-width: 2; }
-.graph-legend { flex: 0 0 auto; display: flex; gap: 14px; padding: 7px 14px; border-top: 1px solid var(--border); font-size: var(--fs-caption); color: var(--text-3); }
-.legend-item { display: inline-flex; align-items: center; gap: 5px; }
-.legend-swatch { width: 9px; height: 9px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface); }
-.legend-swatch.done { background: var(--subtle); }
-.legend-swatch.active { background: var(--accent-soft); border-color: var(--accent); }
-.loop-big { fill: var(--accent); font-size: 28px; font-weight: 600; text-anchor: middle; }
-.loop-sub { fill: var(--text-3); font-size: var(--fs-caption); text-anchor: middle; }
+.graph-legend {
+  flex: 0 0 auto; display: flex; gap: 14px; padding: 7px 14px;
+  border-top: 1px solid var(--border); background: var(--surface-2);
+  font-size: var(--fs-caption); color: var(--text-3); font-family: var(--font-mono);
+}
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-swatch { width: 8px; height: 8px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface-2); }
+.legend-swatch.done { background: var(--subtle); border-color: var(--success); }
+.legend-swatch.active { background: var(--accent-soft); border-color: var(--accent); box-shadow: 0 0 6px var(--accent-glow); }
+.loop-big {
+  fill: var(--accent); font-size: var(--fs-loop); font-weight: 600;
+  text-anchor: middle; font-family: var(--font-mono); filter: url(#glow);
+}
+.loop-sub { fill: var(--text-3); font-size: var(--fs-tag); text-anchor: middle; font-family: var(--font-mono); letter-spacing: .14em; }
 .edge-note { fill: var(--text-3); font-size: var(--fs-caption); }
+.grid-note { fill: var(--text-3); font-size: var(--fs-tag); font-family: var(--font-mono); letter-spacing: .12em; }
 
 .feed { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px; }
 .feed-item {
-  display: grid; grid-template-columns: 8px 48px 1fr auto; gap: 8px;
-  align-items: start; padding: 8px; border-radius: var(--r-sm); cursor: pointer;
+  display: grid; grid-template-columns: 8px 46px 40px 1fr auto; gap: 8px;
+  align-items: start; padding: 8px; border-radius: var(--r-sm);
+  border-left: 2px solid transparent; cursor: pointer;
 }
-.feed-item:hover { background: var(--subtle); }
+.feed-item:hover { background: var(--surface-2); }
 .feed-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .feed-item:active { background: var(--accent-soft); }
-.feed-item.selected { background: var(--accent-soft); }
+.feed-item.selected { background: var(--accent-soft); border-left-color: var(--accent); }
 .feed-item.hidden { display: none; }
 .feed-dot { width: 6px; height: 6px; border-radius: 50%; margin-top: 6px; background: var(--border-strong); }
-.feed-item.is-done .feed-dot { background: var(--text-3); }
-.feed-item.active .feed-dot { background: var(--accent); }
-.feed-time { font: var(--fs-caption)/1.8 var(--font-mono); color: var(--text-3); }
+.feed-item.is-done .feed-dot { background: var(--success); }
+.feed-item.active .feed-dot { background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
+.feed-time { font: var(--fs-caption)/1.8 var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.feed-kind {
+  font: 500 var(--fs-tag)/1.9 var(--font-mono); letter-spacing: .04em;
+  text-align: center; border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  color: var(--text-3); background: var(--surface-2);
+}
+.feed-kind.k-llm { color: var(--accent); border-color: var(--accent-mid); background: var(--accent-soft); }
+.feed-kind.k-tool { color: var(--indigo); border-color: var(--indigo); background: rgba(129, 140, 248, .1); }
+.feed-kind.k-mem, .feed-kind.k-skill { color: var(--success); border-color: var(--success); background: var(--success-soft); }
 .feed-body { min-width: 0; }
-.feed-title { font-size: var(--fs-body); font-weight: 400; word-break: break-word; }
+.feed-title { font-size: var(--fs-body); font-weight: 400; word-break: break-word; line-height: 1.5; }
 .feed-item.active .feed-title, .feed-item.selected .feed-title { color: var(--accent); font-weight: 500; }
-.feed-meta { font-size: var(--fs-caption); color: var(--text-3); }
-.feed-dur { font: var(--fs-caption)/1.8 var(--font-mono); color: var(--text-3); white-space: nowrap; }
+.feed-meta { font-size: var(--fs-caption); color: var(--text-3); font-family: var(--font-mono); }
+.feed-dur { font: var(--fs-caption)/1.8 var(--font-mono); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-.timeline { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 12px; }
-.tl-row { display: grid; grid-template-columns: 92px 1fr 56px; gap: 10px; align-items: center; padding: 5px 6px; border-radius: var(--r-sm); cursor: pointer; }
-.tl-row:hover { background: var(--subtle); }
+.timeline { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 4px 8px 8px; }
+.tl-ruler {
+  flex: 0 0 auto;
+  display: grid; grid-template-columns: 92px 1fr 56px; gap: 10px;
+  align-items: center; padding: 4px 6px 8px; border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+.tl-list { flex: 1; min-height: 0; overflow-y: auto; }
+.tl-ticks { display: flex; justify-content: space-between; font: var(--fs-tag) var(--font-mono); color: var(--text-3); }
+.tl-row {
+  display: grid; grid-template-columns: 92px 1fr 56px; gap: 10px; align-items: center;
+  padding: 5px 6px; border-radius: var(--r-sm); border-left: 2px solid transparent; cursor: pointer;
+}
+.tl-row:hover { background: var(--surface-2); }
 .tl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.tl-row.selected { background: var(--accent-soft); }
+.tl-row.selected { background: var(--accent-soft); border-left-color: var(--accent); }
 .tl-name { font-size: var(--fs-caption); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tl-track { position: relative; height: 10px; background: var(--subtle); border-radius: var(--r-sm); }
-.tl-bar { position: absolute; top: 0; height: 100%; border-radius: var(--r-sm); background: var(--accent-mid); min-width: 3px; }
-.tl-bar.llm { background: var(--accent); }
-.tl-bar.tool { background: #b4c4f5; }
-.tl-bar.memory, .tl-bar.skill { background: var(--border-strong); }
+.tl-track {
+  position: relative; height: 10px; border-radius: var(--r-sm);
+  background: repeating-linear-gradient(to right, var(--subtle) 0, var(--subtle) 1px, transparent 1px, transparent 25%);
+  background-color: rgba(19, 33, 56, .65);
+}
+.tl-bar { position: absolute; top: 0; height: 100%; border-radius: var(--r-sm); background: var(--text-3); min-width: 3px; }
+.tl-bar.llm { background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
+.tl-bar.tool { background: var(--indigo); }
+.tl-bar.memory, .tl-bar.skill { background: var(--success); }
+.tl-bar.permission { background: var(--warning); }
 .tl-dur { font: var(--fs-caption) var(--font-mono); color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
 
 .detail { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; }
-.detail-title { font-size: var(--fs-body); font-weight: 600; margin-bottom: 4px; }
-.detail-desc { color: var(--text-2); margin-bottom: 10px; font-size: var(--fs-body); }
-.file-tag { display: inline-block; padding: 1px 7px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--canvas); color: var(--text-2); font: var(--fs-caption) var(--font-mono); }
-.status-tag { display: inline-block; padding: 1px 7px; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-caption); }
-.status-tag.active { border-color: var(--accent-mid); background: var(--accent-soft); color: var(--accent); }
-.kv { display: grid; grid-template-columns: 72px 1fr; gap: 6px 10px; font-size: var(--fs-body); margin-top: 10px; }
-.kv .k { color: var(--text-3); }
+.detail-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.detail-led { width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 8px var(--success-soft); }
+.detail-led.active { background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
+.detail-title { font-size: var(--fs-title); font-weight: 600; }
+.detail-desc { color: var(--text-2); margin-bottom: 12px; font-size: var(--fs-body); }
+.file-tag {
+  display: inline-block; padding: 2px 8px; border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm); background: var(--surface-2); color: var(--accent);
+  font: var(--fs-caption) var(--font-mono);
+}
+.status-tag {
+  margin-left: auto; display: inline-block; padding: 2px 8px;
+  border: 1px solid var(--success); border-radius: var(--r-sm);
+  color: var(--success); background: var(--success-soft);
+  font: var(--fs-tag) var(--font-mono); letter-spacing: .08em;
+}
+.status-tag.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.kv {
+  display: grid; grid-template-columns: 72px 1fr; gap: 7px 10px;
+  font-size: var(--fs-body); margin-top: 12px;
+  padding-top: 10px; border-top: 1px solid var(--border);
+}
+.kv .k { color: var(--text-3); font-size: var(--fs-caption); }
 .kv .v { color: var(--text); font-variant-numeric: tabular-nums; word-break: break-all; }
 .kv .v.mono { font-family: var(--font-mono); font-size: var(--fs-caption); }
-.think { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: var(--fs-body); color: var(--text-2); }
-.think b { color: var(--text); font-weight: 500; }
+.think {
+  margin-top: 14px; padding: 8px 12px; border-left: 2px solid var(--accent);
+  background: var(--surface-2); font-size: var(--fs-body); color: var(--text-2);
+}
+.think b {
+  display: block; margin-bottom: 4px; font: 500 var(--fs-tag) var(--font-mono);
+  letter-spacing: .12em; color: var(--accent); font-weight: 500;
+}
 
 @media (max-width: 1180px) {
   .workspace { grid-template-columns: 280px minmax(0, 1fr); }
@@ -225,51 +373,69 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .workspace { grid-template-columns: 1fr; grid-template-rows: 38% minmax(0, 1fr); padding: 12px; gap: 12px; }
   .chat-meta { display: none; }
   .graph-panel { flex-basis: 40%; }
-  .stat { gap: 10px; }
+  .controlbar { padding: 0 12px; gap: 8px; }
+  .live { display: none; }
+  .metric { padding: 0 8px; }
+  .stat .metric:nth-child(2) { display: none; }
 }
 </style>
 </head>
 <body>
 <div class="app">
   <main class="workspace">
-    <section class="panel" aria-label="Agent 聊天窗占位">
-      <div class="panel-head">对话 <span class="hint">占位区</span></div>
+    <section class="panel" aria-label="Agent 会话窗占位">
+      <div class="panel-head"><span class="panel-idx">01</span>会话终端 <span class="hint">SESSION // 占位</span></div>
       <div class="chat-meta">
-        <div class="chat-meta-title">会话信息</div>
+        <div class="chat-meta-title">SESSION PARAMS</div>
         <div class="chat-meta-row"><span>任务</span><span>职位阶段分析</span></div>
         <div class="chat-meta-row"><span>会话 ID</span><span>tr_placeholder</span></div>
+        <div class="chat-meta-row"><span>通道</span><span>agent / trace</span></div>
       </div>
       <div class="chat-body">
         <div class="msg user">
-          <div class="msg-role">用户</div>
+          <div class="msg-role">&gt; 用户</div>
           <div class="bubble">各个职位现在卡在哪个阶段？</div>
         </div>
         <div class="msg agent">
-          <div class="msg-role">Agent</div>
+          <div class="msg-role">AGENT</div>
           <div class="bubble">
             <div>正在梳理各职位的阶段数据…</div>
             <div class="skeleton"><i class="sk-line w1"></i><i class="sk-line w2"></i><i class="sk-line w3"></i></div>
             <div class="chat-status" id="chatStatus"><span class="dot"></span><span id="chatStatusText">思考中 · 右侧查看执行流程</span></div>
           </div>
         </div>
-        <div class="chat-divider">聊天窗占位 · 后续接入真实对话消息</div>
+        <div class="chat-divider">// 聊天窗占位 · 后续接入真实对话消息</div>
       </div>
       <div class="chat-input">
-        <div class="chat-input-box">输入消息，与 Agent 对话（占位）</div>
+        <div class="chat-input-box">&gt; 输入消息，与 Agent 对话（占位）</div>
         <div class="chat-input-bar"><span class="chat-placeholder">对话区暂不可输入</span><button type="button" disabled>发送</button></div>
       </div>
     </section>
 
     <div class="flow-col">
       <section class="panel graph-panel">
-        <div class="panel-head">执行流程图 <span class="hint" id="graphHint">等待事件</span></div>
+        <div class="panel-head"><span class="panel-idx">02</span>执行流程图 <span class="hint" id="graphHint">等待事件</span></div>
         <div class="graph-wrap">
           <svg viewBox="0 0 740 372" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Agent 执行流程图">
             <defs>
+              <pattern id="graphGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+                <path d="M24 0H0V24" fill="none" stroke="#22d3ee" stroke-opacity=".07" stroke-width=".6"/>
+              </pattern>
+              <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+                <feGaussianBlur stdDeviation="2.4" result="blur"/>
+                <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
               <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
               </marker>
+              <marker id="ah-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M2 1L8 5L2 9" fill="none" stroke="#22d3ee" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </marker>
             </defs>
+            <rect x="0" y="0" width="740" height="372" fill="url(#graphGrid)"/>
+            <text class="grid-note" x="14" y="18">TRACE GRAPH // AGENT LOOP</text>
+            <text class="grid-note" x="726" y="18" text-anchor="end">SPAN TOPOLOGY</text>
+
             <path class="edge" id="e-memory" d="M232 92 C232 126 232 130 232 158" marker-end="url(#ah)"/>
             <path class="edge" id="e-skill" d="M370 92 C370 128 300 130 250 158" marker-end="url(#ah)"/>
             <path class="edge" id="e-user" d="M142 188 L180 188" marker-end="url(#ah)"/>
@@ -283,39 +449,62 @@ button:disabled { opacity: .45; cursor: not-allowed; }
             <line class="edge" id="e-perm-t5" x1="618" y1="228" x2="640" y2="228" marker-end="url(#ah)"/>
             <line class="edge" id="e-perm-t6" x1="618" y1="272" x2="640" y2="272" marker-end="url(#ah)"/>
             <path class="edge dashed" id="e-return" d="M678 294 L678 330 L232 330 L232 218" marker-end="url(#ah)"/>
-            <text class="edge-note" x="455" y="323" text-anchor="middle">工具结果放回上下文，再问一次模型</text>
+            <text class="edge-note" x="455" y="354" text-anchor="middle">工具结果放回上下文，再问一次模型</text>
 
-            <g class="node" data-node="memory" tabindex="0" role="button"><rect class="shape" x="180" y="52" width="104" height="40" rx="6"/><text class="label" x="232" y="72" text-anchor="middle" dominant-baseline="central">长期记忆</text></g>
-            <g class="node" data-node="skill" tabindex="0" role="button"><rect class="shape" x="318" y="52" width="104" height="40" rx="6"/><text class="label" x="370" y="72" text-anchor="middle" dominant-baseline="central">技能</text></g>
-            <g class="node" data-node="answer" tabindex="0" role="button"><rect class="shape" x="510" y="52" width="92" height="40" rx="6"/><text class="label" x="556" y="72" text-anchor="middle" dominant-baseline="central">回答</text></g>
+            <g class="node" data-node="memory" tabindex="0" role="button">
+              <text class="tag" x="180" y="46">01 · MEM</text>
+              <rect class="shape" x="180" y="52" width="104" height="40" rx="2"/>
+              <circle class="led" cx="274" cy="62" r="2.5"/>
+              <text class="label" x="232" y="72" text-anchor="middle" dominant-baseline="central">长期记忆</text>
+            </g>
+            <g class="node" data-node="skill" tabindex="0" role="button">
+              <text class="tag" x="318" y="46">02 · SKL</text>
+              <rect class="shape" x="318" y="52" width="104" height="40" rx="2"/>
+              <circle class="led" cx="412" cy="62" r="2.5"/>
+              <text class="label" x="370" y="72" text-anchor="middle" dominant-baseline="central">技能</text>
+            </g>
+            <g class="node" data-node="answer" tabindex="0" role="button">
+              <text class="tag" x="510" y="46">08 · OUT</text>
+              <rect class="shape" x="510" y="52" width="92" height="40" rx="2"/>
+              <circle class="led" cx="592" cy="62" r="2.5"/>
+              <text class="label" x="556" y="72" text-anchor="middle" dominant-baseline="central">回答</text>
+            </g>
             <g class="node" data-node="user" tabindex="0" role="button">
-              <rect class="shape" x="40" y="162" width="102" height="52" rx="6"/>
+              <text class="tag" x="40" y="155">00 · IN</text>
+              <rect class="shape" x="40" y="162" width="102" height="52" rx="2"/>
+              <circle class="led" cx="132" cy="171" r="2.5"/>
               <text class="label" x="91" y="181" text-anchor="middle" dominant-baseline="central">用户</text>
               <text class="sub" x="91" y="200" text-anchor="middle" dominant-baseline="central">各个职位现在卡在…</text>
             </g>
             <g class="node" data-node="context" tabindex="0" role="button">
-              <rect class="shape" x="180" y="158" width="104" height="60" rx="6"/>
+              <text class="tag" x="180" y="151">03 · CTX</text>
+              <rect class="shape" x="180" y="158" width="104" height="60" rx="2"/>
+              <circle class="led" cx="274" cy="167" r="2.5"/>
               <text class="label" x="232" y="178" text-anchor="middle" dominant-baseline="central">上下文</text>
               <text class="sub" x="232" y="199" text-anchor="middle" dominant-baseline="central" id="ctxSize">0k / 24k</text>
             </g>
             <g class="node" data-node="llm" tabindex="0" role="button">
-              <rect class="shape" x="340" y="150" width="120" height="76" rx="6"/>
+              <text class="tag" x="340" y="143">04 · LLM</text>
+              <rect class="shape" x="340" y="150" width="120" height="76" rx="2"/>
+              <circle class="led" cx="450" cy="159" r="2.5"/>
               <text class="label" x="400" y="179" text-anchor="middle" dominant-baseline="central">大模型</text>
               <text class="sub" x="400" y="201" text-anchor="middle" dominant-baseline="central" id="llmState">等待中</text>
             </g>
             <g class="node" data-node="permission" tabindex="0" role="button">
-              <rect class="shape" x="510" y="162" width="92" height="52" rx="6"/>
+              <text class="tag" x="510" y="155">05 · AUT</text>
+              <rect class="shape" x="510" y="162" width="92" height="52" rx="2"/>
+              <circle class="led" cx="592" cy="171" r="2.5"/>
               <text class="label" x="556" y="181" text-anchor="middle" dominant-baseline="central">权限</text>
               <text class="sub" x="556" y="200" text-anchor="middle" dominant-baseline="central" id="permState">未校验</text>
             </g>
-            <g class="node" data-node="tool:db" tabindex="0" role="button"><rect class="shape" x="640" y="36" width="80" height="32" rx="6"/><text class="label" x="680" y="52" text-anchor="middle" dominant-baseline="central" style="font-size:12px">数据库</text></g>
-            <g class="node" data-node="tool:resume" tabindex="0" role="button"><rect class="shape" x="640" y="80" width="80" height="32" rx="6"/><text class="label" x="680" y="96" text-anchor="middle" dominant-baseline="central" style="font-size:12px">简历检索</text></g>
-            <g class="node" data-node="tool:sandbox" tabindex="0" role="button"><rect class="shape" x="640" y="124" width="80" height="32" rx="6"/><text class="label" x="680" y="140" text-anchor="middle" dominant-baseline="central" style="font-size:12px">沙箱</text></g>
-            <g class="node" data-node="tool:mcp" tabindex="0" role="button"><rect class="shape" x="640" y="168" width="80" height="32" rx="6"/><text class="label" x="680" y="184" text-anchor="middle" dominant-baseline="central" style="font-size:12px">MCP</text></g>
-            <g class="node" data-node="tool:mail" tabindex="0" role="button"><rect class="shape" x="640" y="212" width="80" height="32" rx="6"/><text class="label" x="680" y="228" text-anchor="middle" dominant-baseline="central" style="font-size:12px">邮件</text></g>
-            <g class="node" data-node="tool:other" tabindex="0" role="button"><rect class="shape" x="640" y="256" width="80" height="32" rx="6"/><text class="label" x="680" y="272" text-anchor="middle" dominant-baseline="central" style="font-size:12px">其他工具</text></g>
+            <g class="node" data-node="tool:db" tabindex="0" role="button"><rect class="shape" x="640" y="36" width="80" height="32" rx="2"/><circle class="led" cx="711" cy="44" r="2"/><text class="label" x="680" y="52" text-anchor="middle" dominant-baseline="central" style="font-size:12px">数据库</text></g>
+            <g class="node" data-node="tool:resume" tabindex="0" role="button"><rect class="shape" x="640" y="80" width="80" height="32" rx="2"/><circle class="led" cx="711" cy="88" r="2"/><text class="label" x="680" y="96" text-anchor="middle" dominant-baseline="central" style="font-size:12px">简历检索</text></g>
+            <g class="node" data-node="tool:sandbox" tabindex="0" role="button"><rect class="shape" x="640" y="124" width="80" height="32" rx="2"/><circle class="led" cx="711" cy="132" r="2"/><text class="label" x="680" y="140" text-anchor="middle" dominant-baseline="central" style="font-size:12px">沙箱</text></g>
+            <g class="node" data-node="tool:mcp" tabindex="0" role="button"><rect class="shape" x="640" y="168" width="80" height="32" rx="2"/><circle class="led" cx="711" cy="176" r="2"/><text class="label" x="680" y="184" text-anchor="middle" dominant-baseline="central" style="font-size:12px">MCP</text></g>
+            <g class="node" data-node="tool:mail" tabindex="0" role="button"><rect class="shape" x="640" y="212" width="80" height="32" rx="2"/><circle class="led" cx="711" cy="220" r="2"/><text class="label" x="680" y="228" text-anchor="middle" dominant-baseline="central" style="font-size:12px">邮件</text></g>
+            <g class="node" data-node="tool:other" tabindex="0" role="button"><rect class="shape" x="640" y="256" width="80" height="32" rx="2"/><circle class="led" cx="711" cy="264" r="2"/><text class="label" x="680" y="272" text-anchor="middle" dominant-baseline="central" style="font-size:12px">其他工具</text></g>
             <text class="loop-big" x="400" y="294" id="loopBig">0 / 12</text>
-            <text class="loop-sub" x="400" y="314">第几圈</text>
+            <text class="loop-sub" x="400" y="314">LOOP CYCLE</text>
           </svg>
         </div>
         <div class="graph-legend">
@@ -328,16 +517,19 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 
       <div class="flow-bottom">
         <section class="panel">
-          <div class="panel-head">执行流 <span class="filter-chip" id="filterChip"></span><span class="hint" id="feedHint">点击任一事件定位流程图节点</span></div>
+          <div class="panel-head"><span class="panel-idx">03</span>执行流 <span class="filter-chip" id="filterChip"></span><span class="hint" id="feedHint">点击任一事件定位流程图节点</span></div>
           <div class="feed" id="feed"></div>
         </section>
         <div class="right-stack">
           <section class="panel">
-            <div class="panel-head">时间线 <span class="hint">与执行流共用同一份事件</span></div>
-            <div class="timeline" id="timeline"></div>
+            <div class="panel-head"><span class="panel-idx">04</span>时间线 <span class="hint">与执行流共用同一份事件</span></div>
+            <div class="timeline">
+              <div class="tl-ruler"><span></span><div class="tl-ticks" id="tlTicks"></div><span style="text-align:right">DURATION</span></div>
+              <div class="tl-list" id="timeline"></div>
+            </div>
           </section>
           <section class="panel">
-            <div class="panel-head">Span 详情 <span class="hint" id="detailKind"></span></div>
+            <div class="panel-head"><span class="panel-idx">05</span>Span 详情 <span class="hint" id="detailKind"></span></div>
             <div class="detail" id="detail"></div>
           </section>
         </div>
@@ -347,14 +539,15 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 
   <footer class="controlbar">
     <div class="controls">
+      <span class="live" id="liveBadge"><i class="live-dot"></i><span id="liveText">LIVE TRACE</span></span>
       <button id="pauseBtn" type="button">暂停</button>
       <button id="replayBtn" type="button">重放</button>
     </div>
     <div class="stat">
-      <span><strong id="callCount">0</strong> 次调用</span>
-      <span><strong id="tokenIn">0</strong> 进 <strong id="tokenOut">0</strong> 出</span>
-      <span><strong id="costVal">$0.0000</strong></span>
-      <span class="loop-count" id="loopPill">0 / 12 圈</span>
+      <div class="metric"><span class="metric-k">CALLS</span><span class="metric-v" id="callCount">0</span></div>
+      <div class="metric"><span class="metric-k">TOKENS IN / OUT</span><span class="metric-v"><span id="tokenIn">0</span> <i>/</i> <span id="tokenOut">0</span></span></div>
+      <div class="metric"><span class="metric-k">COST</span><span class="metric-v" id="costVal">$0.0000</span></div>
+      <div class="metric loop-metric"><span class="metric-k">LOOP</span><span class="metric-v" id="loopPill">0 / 12</span></div>
     </div>
   </footer>
 </div>
@@ -365,6 +558,11 @@ const NAMES = {
   'llm': '大模型', 'permission': '权限', 'answer': '回答',
   'tool:db': '数据库', 'tool:resume': '简历检索', 'tool:sandbox': '沙箱',
   'tool:mcp': 'MCP', 'tool:mail': '邮件', 'tool:other': '其他工具'
+};
+const KIND_CODE = {
+  'user': ['USR', ''], 'memory': ['MEM', 'k-mem'], 'skill': ['SKL', 'k-skill'],
+  'context': ['CTX', ''], 'llm': ['LLM', 'k-llm'], 'permission': ['AUT', ''],
+  'tool': ['TLS', 'k-tool']
 };
 const EVENTS = [
   {loop:1, off:0, dur:120, node:'user', kind:'user', title:'用户提问 · 各个职位现在卡在哪个阶段？', desc:'输入一条自然语言任务，启动 Agent Loop。'},
@@ -424,12 +622,14 @@ function renderTop() {
   $('tokenOut').textContent = state.tokensOut.toLocaleString();
   $('costVal').textContent = '$' + state.cost.toFixed(4);
   const loop = state.idx ? EVENTS[state.idx - 1].loop : 0;
-  $('loopPill').textContent = loop + ' / 12 圈';
+  $('loopPill').textContent = loop + ' / 12';
   $('loopBig').textContent = loop + ' / 12';
   $('pauseBtn').textContent = state.playing ? '暂停' : '继续';
-  const chatDone = state.idx >= EVENTS.length;
-  $('chatStatus').classList.toggle('done', chatDone);
-  $('chatStatusText').textContent = chatDone ? '已生成回答 · 右侧查看完整执行流程' : '思考中 · 右侧查看执行流程';
+  const finished = state.idx >= EVENTS.length;
+  $('liveBadge').classList.toggle('paused', !state.playing || finished);
+  $('liveText').textContent = finished ? 'TRACE DONE' : (state.playing ? 'LIVE TRACE' : 'PAUSED');
+  $('chatStatus').classList.toggle('done', finished);
+  $('chatStatusText').textContent = finished ? '已生成回答 · 右侧查看完整执行流程' : '思考中 · 右侧查看执行流程';
 }
 
 function renderFeed() {
@@ -440,9 +640,11 @@ function renderFeed() {
     const hidden = state.selectedNode && ev.node !== state.selectedNode;
     const active = ev.active && i === state.idx - 1;
     const cls = ['feed-item', hidden ? 'hidden' : '', active ? 'active' : 'is-done', state.selectedEvent === i ? 'selected' : ''].join(' ');
+    const [code, kindClass] = KIND_CODE[ev.kind] || ['EVT', ''];
     return `<div class="${cls}" data-i="${i}" tabindex="0" role="button">
       <span class="feed-dot"></span>
       <span class="feed-time">${fmtTime(ev.off)}</span>
+      <span class="feed-kind ${kindClass}">${code}</span>
       <div class="feed-body"><div class="feed-title">${ev.title}</div>
       <div class="feed-meta">${NAMES[ev.node]} · 第 ${ev.loop} 圈</div></div>
       <span class="feed-dur">${fmtDur(ev.dur)}</span></div>`;
@@ -489,11 +691,15 @@ function renderGraph() {
     ids.forEach(id => {
       const el = $(id); if (!el) return;
       el.classList.remove('active', 'done');
-      if (st === 'active') el.classList.add('active');
-      else if (st === 'done') el.classList.add('done');
+      if (st === 'active') { el.classList.add('active'); el.setAttribute('marker-end', 'url(#ah-active)'); }
+      else if (st === 'done') { el.classList.add('done'); el.setAttribute('marker-end', 'url(#ah)'); }
+      else el.setAttribute('marker-end', 'url(#ah)');
     });
   });
-  $('e-return').classList.toggle('active', state.nodeStatus['tool:resume'] === 'active' || state.nodeStatus['tool:db'] === 'active');
+  const ret = $('e-return');
+  const retActive = state.nodeStatus['tool:resume'] === 'active' || state.nodeStatus['tool:db'] === 'active';
+  ret.classList.toggle('active', retActive);
+  ret.setAttribute('marker-end', retActive ? 'url(#ah-active)' : 'url(#ah)');
   $('ctxSize').textContent = (last && last.ctx ? last.ctx : '0k') + ' / 24k';
   $('llmState').textContent = state.nodeStatus.llm === 'active' ? '思考中' : (state.nodeStatus.llm === 'done' ? '已推理' : '等待中');
   $('permState').textContent = state.nodeStatus.permission === 'done' ? '画图表' : '未校验';
@@ -503,6 +709,7 @@ function renderGraph() {
 function renderTimeline() {
   const el = $('timeline');
   const items = EVENTS.slice(0, state.idx);
+  $('tlTicks').innerHTML = [0, .25, .5, .75, 1].map(p => (MAX_OFF * p / 1000).toFixed(1) + 's').join('');
   if (!items.length) { el.innerHTML = '<div class="empty">暂无时间线数据</div>'; return; }
   const scale = 100 / MAX_OFF;
   el.innerHTML = items.map((ev, i) => {
@@ -536,11 +743,12 @@ function renderDetail() {
     return;
   }
   $('detailKind').textContent = NAMES[ev.node] + ' · ' + (ev.active ? '执行中' : '已完成');
-  let html = `<div class="detail-title">${NAMES[ev.node]}</div>
-    <div class="detail-desc">${ev.desc}</div>
-    <span class="status-tag ${ev.active ? 'active' : ''}">${ev.active ? '执行中' : 'success'}</span>`;
+  let html = `<div class="detail-head"><i class="detail-led ${ev.active ? 'active' : ''}"></i>
+      <span class="detail-title">${NAMES[ev.node]}</span>
+      <span class="status-tag ${ev.active ? 'active' : ''}">${ev.active ? '执行中' : '已完成'}</span></div>
+    <div class="detail-desc">${ev.desc}</div>`;
   if (ev.span) {
-    html += `<div style="margin-top:10px"><span class="file-tag">${ev.span.file}</span></div>
+    html += `<div><span class="file-tag">${ev.span.file}</span></div>
       <div class="kv">
         <span class="k">模型</span><span class="v mono">${ev.span.model}</span>
         <span class="k">输入</span><span class="v">${ev.span.input.toLocaleString()} token</span>
@@ -548,7 +756,7 @@ function renderDetail() {
         <span class="k">费用</span><span class="v">$${ev.span.cost.toFixed(5)}</span>
         <span class="k">耗时</span><span class="v">${fmtDur(ev.dur)}</span>
       </div>
-      <div class="think"><b>思考</b><br>${ev.span.think}</div>`;
+      <div class="think"><b>REASONING · 思考</b>${ev.span.think}</div>`;
   } else {
     html += `<div class="kv">
       <span class="k">类型</span><span class="v mono">${ev.kind}</span>
