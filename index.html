@@ -100,6 +100,22 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 }
 .live.paused .live-dot { background: var(--warning); box-shadow: none; animation: none; }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+.session-picker {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding-right: 14px; border-right: 1px solid var(--border);
+}
+.session-select {
+  appearance: none; -webkit-appearance: none;
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%237b95b7' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 9px center;
+  color: var(--text); font: 400 var(--fs-caption) var(--font-mono);
+  padding: 6px 28px 6px 10px; min-width: 196px; cursor: pointer;
+  transition: border-color .14s, color .14s, background-color .14s;
+}
+.session-select:hover { border-color: var(--accent); color: var(--accent); }
+.session-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.session-select:active { background-color: var(--subtle); }
+.session-select option { background: var(--surface); color: var(--text); }
 .stat {
   margin-left: auto; display: flex; align-items: center; gap: 0;
   font-family: var(--font-mono); font-variant-numeric: tabular-nums;
@@ -286,6 +302,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .feed-dot { width: 6px; height: 6px; border-radius: 50%; margin-top: 6px; background: var(--border-strong); }
 .feed-item.is-done .feed-dot { background: var(--success); }
 .feed-item.active .feed-dot { background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
+.feed-item.is-error .feed-dot { background: var(--danger); box-shadow: 0 0 8px var(--danger-soft); }
 .feed-time { font: var(--fs-caption)/1.8 var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .feed-kind {
   font: 500 var(--fs-tag)/1.9 var(--font-mono); letter-spacing: .04em;
@@ -295,6 +312,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .feed-kind.k-llm { color: var(--accent); border-color: var(--accent-mid); background: var(--accent-soft); }
 .feed-kind.k-tool { color: var(--indigo); border-color: var(--indigo); background: rgba(129, 140, 248, .1); }
 .feed-kind.k-mem, .feed-kind.k-skill { color: var(--success); border-color: var(--success); background: var(--success-soft); }
+.feed-kind.k-error { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
 .feed-body { min-width: 0; }
 .feed-title { font-size: var(--fs-body); font-weight: 400; word-break: break-word; line-height: 1.5; }
 .feed-item.active .feed-title, .feed-item.selected .feed-title { color: var(--accent); font-weight: 500; }
@@ -348,6 +366,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   font: var(--fs-tag) var(--font-mono); letter-spacing: .08em;
 }
 .status-tag.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.status-tag.error { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
 .kv {
   display: grid; grid-template-columns: 72px 1fr; gap: 7px 10px;
   font-size: var(--fs-body); margin-top: 12px;
@@ -374,9 +393,11 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   .chat-meta { display: none; }
   .graph-panel { flex-basis: 40%; }
   .controlbar { padding: 0 12px; gap: 8px; }
-  .live { display: none; }
+  .live, .session-picker .metric-k { display: none; }
+  .session-picker { padding-right: 8px; }
+  .session-select { min-width: 128px; max-width: 148px; }
   .metric { padding: 0 8px; }
-  .stat .metric:nth-child(2) { display: none; }
+  .stat .metric:nth-child(2), .stat .metric:nth-child(3) { display: none; }
 }
 </style>
 </head>
@@ -387,19 +408,19 @@ button:disabled { opacity: .4; cursor: not-allowed; }
       <div class="panel-head"><span class="panel-idx">01</span>会话终端 <span class="hint">SESSION // 占位</span></div>
       <div class="chat-meta">
         <div class="chat-meta-title">SESSION PARAMS</div>
-        <div class="chat-meta-row"><span>任务</span><span>职位阶段分析</span></div>
-        <div class="chat-meta-row"><span>会话 ID</span><span>tr_placeholder</span></div>
+        <div class="chat-meta-row"><span>任务</span><span id="metaTask">职位阶段分析</span></div>
+        <div class="chat-meta-row"><span>会话 ID</span><span id="metaSessionId">tr_placeholder</span></div>
         <div class="chat-meta-row"><span>通道</span><span>agent / trace</span></div>
       </div>
       <div class="chat-body">
         <div class="msg user">
           <div class="msg-role">&gt; 用户</div>
-          <div class="bubble">各个职位现在卡在哪个阶段？</div>
+          <div class="bubble" id="chatUserText">各个职位现在卡在哪个阶段？</div>
         </div>
         <div class="msg agent">
           <div class="msg-role">AGENT</div>
           <div class="bubble">
-            <div>正在梳理各职位的阶段数据…</div>
+            <div id="chatAgentText">正在梳理各职位的阶段数据…</div>
             <div class="skeleton"><i class="sk-line w1"></i><i class="sk-line w2"></i><i class="sk-line w3"></i></div>
             <div class="chat-status" id="chatStatus"><span class="dot"></span><span id="chatStatusText">思考中 · 右侧查看执行流程</span></div>
           </div>
@@ -474,7 +495,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
               <rect class="shape" x="40" y="162" width="102" height="52" rx="2"/>
               <circle class="led" cx="132" cy="171" r="2.5"/>
               <text class="label" x="91" y="181" text-anchor="middle" dominant-baseline="central">用户</text>
-              <text class="sub" x="91" y="200" text-anchor="middle" dominant-baseline="central">各个职位现在卡在…</text>
+              <text class="sub" x="91" y="200" text-anchor="middle" dominant-baseline="central" id="userNodeSub">各个职位现在卡在…</text>
             </g>
             <g class="node" data-node="context" tabindex="0" role="button">
               <text class="tag" x="180" y="151">03 · CTX</text>
@@ -540,6 +561,10 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   <footer class="controlbar">
     <div class="controls">
       <span class="live" id="liveBadge"><i class="live-dot"></i><span id="liveText">LIVE TRACE</span></span>
+      <div class="session-picker">
+        <span class="metric-k">SESSION</span>
+        <select id="sessionSelect" class="session-select" aria-label="选择要查看的对话"></select>
+      </div>
       <button id="pauseBtn" type="button">暂停</button>
       <button id="replayBtn" type="button">重放</button>
     </div>
@@ -562,40 +587,126 @@ const NAMES = {
 const KIND_CODE = {
   'user': ['USR', ''], 'memory': ['MEM', 'k-mem'], 'skill': ['SKL', 'k-skill'],
   'context': ['CTX', ''], 'llm': ['LLM', 'k-llm'], 'permission': ['AUT', ''],
-  'tool': ['TLS', 'k-tool']
+  'tool': ['TLS', 'k-tool'], 'answer': ['OUT', '']
 };
-const EVENTS = [
-  {loop:1, off:0, dur:120, node:'user', kind:'user', title:'用户提问 · 各个职位现在卡在哪个阶段？', desc:'输入一条自然语言任务，启动 Agent Loop。'},
-  {loop:1, off:130, dur:260, node:'memory', kind:'memory', title:'长期记忆检索 · 命中 3 条', desc:'检索到「简历检索规范」「职位阶段定义」「上次查询偏好」三条记忆。', ctx:'4.4k'},
-  {loop:1, off:400, dur:180, node:'skill', kind:'skill', title:'加载技能 · 简历检索规范', desc:'命中并读取 SKILL.md，注入字段口径与统计步骤。', ctx:'4.4k'},
-  {loop:1, off:590, dur:140, node:'context', kind:'context', title:'组装上下文 · 4.4k / 24k', desc:'合并用户消息、长期记忆与技能说明，准备首次推理。', ctx:'4.4k'},
-  {loop:1, off:740, dur:2800, node:'llm', kind:'llm', title:'大模型推理 #1 · 决定先查权限与简历', desc:'看完上下文，决定：先校验权限，再检索简历数据。', ctx:'4.4k',
-   span:{model:'qwen/qwen3-35b-a3b', input:5114, output:395, cost:0.00024, file:'agent/llm.py', think:'需要确认当前账号的数据权限，并拉取各职位的阶段分布，再判断是否需要进一步统计。'}},
-  {loop:1, off:3560, dur:320, node:'permission', kind:'permission', title:'权限校验 · 画图表', desc:'校验通过：允许读取职位与简历检索结果。'},
-  {loop:1, off:3900, dur:1500, node:'tool:resume', kind:'tool', title:'简历检索 · 返回 12 条职位记录', desc:'调用 resume-mcp / positions_query，返回 12 条职位阶段数据。', tool:'resume-mcp / positions_query'},
-  {loop:1, off:5420, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 5.1k / 24k', desc:'将检索结果追加到上下文，进入第 2 圈推理。', ctx:'5.1k'},
+const SESSIONS = [
+  {
+    id:'S01', label:'S01 · 职位阶段分析', task:'职位阶段分析', sessionId:'tr_placeholder',
+    userAsk:'各个职位现在卡在哪个阶段？', agentText:'正在梳理各职位的阶段数据…',
+    nodeSub:'各个职位现在卡在…',
+    events:[
+      {loop:1, off:0, dur:120, node:'user', kind:'user', title:'用户提问 · 各个职位现在卡在哪个阶段？', desc:'输入一条自然语言任务，启动 Agent Loop。'},
+      {loop:1, off:130, dur:260, node:'memory', kind:'memory', title:'长期记忆检索 · 命中 3 条', desc:'检索到「简历检索规范」「职位阶段定义」「上次查询偏好」三条记忆。', ctx:'4.4k'},
+      {loop:1, off:400, dur:180, node:'skill', kind:'skill', title:'加载技能 · 简历检索规范', desc:'命中并读取 SKILL.md，注入字段口径与统计步骤。', ctx:'4.4k'},
+      {loop:1, off:590, dur:140, node:'context', kind:'context', title:'组装上下文 · 4.4k / 24k', desc:'合并用户消息、长期记忆与技能说明，准备首次推理。', ctx:'4.4k'},
+      {loop:1, off:740, dur:2800, node:'llm', kind:'llm', title:'大模型推理 #1 · 决定先查权限与简历', desc:'看完上下文，决定：先校验权限，再检索简历数据。', ctx:'4.4k',
+       span:{model:'qwen/qwen3-35b-a3b', input:5114, output:395, cost:0.00024, file:'agent/llm.py', think:'需要确认当前账号的数据权限，并拉取各职位的阶段分布，再判断是否需要进一步统计。'}},
+      {loop:1, off:3560, dur:320, node:'permission', kind:'permission', title:'权限校验 · 画图表', desc:'校验通过：允许读取职位与简历检索结果。'},
+      {loop:1, off:3900, dur:1500, node:'tool:resume', kind:'tool', title:'简历检索 · 返回 12 条职位记录', desc:'调用 resume-mcp / positions_query，返回 12 条职位阶段数据。', tool:'resume-mcp / positions_query'},
+      {loop:1, off:5420, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 5.1k / 24k', desc:'将检索结果追加到上下文，进入第 2 圈推理。', ctx:'5.1k'},
 
-  {loop:2, off:5560, dur:2400, node:'llm', kind:'llm', title:'大模型推理 #2 · 决定查询数据库与沙箱', desc:'简历阶段数据不足以定位卡点，需要统计各阶段停留时长。', ctx:'5.1k',
-   span:{model:'qwen/qwen3-35b-a3b', input:5128, output:318, cost:0.00021, file:'agent/llm.py', think:'按职位聚合各阶段停留时间，需要数据库查询加一次沙箱脚本计算。'}},
-  {loop:2, off:7980, dur:980, node:'tool:db', kind:'tool', title:'数据库 · 查询职位阶段分布', desc:'查询 positions_stage_snapshot，返回 48 行聚合结果。', tool:'db / sql_query'},
-  {loop:2, off:8980, dur:1120, node:'tool:sandbox', kind:'tool', title:'沙箱 · 执行统计脚本', desc:'计算平均停留时长与超期职位，输出 6 条异常。', tool:'sandbox / python_run'},
-  {loop:2, off:10120, dur:130, node:'context', kind:'context', title:'工具结果回填上下文 · 6.3k / 24k', desc:'统计结果回填，进入第 3 圈推理。', ctx:'6.3k'},
+      {loop:2, off:5560, dur:2400, node:'llm', kind:'llm', title:'大模型推理 #2 · 决定查询数据库与沙箱', desc:'简历阶段数据不足以定位卡点，需要统计各阶段停留时长。', ctx:'5.1k',
+       span:{model:'qwen/qwen3-35b-a3b', input:5128, output:318, cost:0.00021, file:'agent/llm.py', think:'按职位聚合各阶段停留时间，需要数据库查询加一次沙箱脚本计算。'}},
+      {loop:2, off:7980, dur:980, node:'tool:db', kind:'tool', title:'数据库 · 查询职位阶段分布', desc:'查询 positions_stage_snapshot，返回 48 行聚合结果。', tool:'db / sql_query'},
+      {loop:2, off:8980, dur:1120, node:'tool:sandbox', kind:'tool', title:'沙箱 · 执行统计脚本', desc:'计算平均停留时长与超期职位，输出 6 条异常。', tool:'sandbox / python_run'},
+      {loop:2, off:10120, dur:130, node:'context', kind:'context', title:'工具结果回填上下文 · 6.3k / 24k', desc:'统计结果回填，进入第 3 圈推理。', ctx:'6.3k'},
 
-  {loop:3, off:10270, dur:2100, node:'llm', kind:'llm', title:'大模型推理 #3 · 决定调用 MCP 汇总', desc:'补充 TAPD 需求与缺陷数据，确认卡点对应的阻塞事项。', ctx:'6.3k',
-   span:{model:'qwen/qwen3-35b-a3b', input:6301, output:286, cost:0.00019, file:'agent/llm.py', think:'还需要关联缺陷与需求状态，才能解释每个职位为何卡住。'}},
-  {loop:3, off:12390, dur:1310, node:'tool:mcp', kind:'tool', title:'MCP · TAPD 查询需求与缺陷', desc:'tapd-mcp / stories_get 返回 14 条需求、5 条阻塞缺陷。', tool:'tapd-mcp / stories_get'},
-  {loop:3, off:13720, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 7.2k / 24k', desc:'缺陷数据回填，进入第 4 圈推理。', ctx:'7.2k'},
+      {loop:3, off:10270, dur:2100, node:'llm', kind:'llm', title:'大模型推理 #3 · 决定调用 MCP 汇总', desc:'补充 TAPD 需求与缺陷数据，确认卡点对应的阻塞事项。', ctx:'6.3k',
+       span:{model:'qwen/qwen3-35b-a3b', input:6301, output:286, cost:0.00019, file:'agent/llm.py', think:'还需要关联缺陷与需求状态，才能解释每个职位为何卡住。'}},
+      {loop:3, off:12390, dur:1310, node:'tool:mcp', kind:'tool', title:'MCP · TAPD 查询需求与缺陷', desc:'tapd-mcp / stories_get 返回 14 条需求、5 条阻塞缺陷。', tool:'tapd-mcp / stories_get'},
+      {loop:3, off:13720, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 7.2k / 24k', desc:'缺陷数据回填，进入第 4 圈推理。', ctx:'7.2k'},
 
-  {loop:4, off:13860, dur:3100, node:'llm', kind:'llm', active:true, title:'大模型推理 #4 · 整理各职位卡点并准备回答', desc:'看完上下文，决定：直接回答，还是调用工具。', ctx:'7.2k',
-   span:{model:'qwen/qwen3-35b-a3b', input:7204, output:0, cost:0.00000, file:'agent/llm.py', think:'正在汇总三类数据源，按职位生成卡点结论，无需再调用工具。'}}
+      {loop:4, off:13860, dur:3100, node:'llm', kind:'llm', active:true, title:'大模型推理 #4 · 整理各职位卡点并准备回答', desc:'看完上下文，决定：直接回答，还是调用工具。', ctx:'7.2k',
+       span:{model:'qwen/qwen3-35b-a3b', input:7204, output:0, cost:0.00000, file:'agent/llm.py', think:'正在汇总三类数据源，按职位生成卡点结论，无需再调用工具。'}}
+    ]
+  },
+  {
+    id:'S02', label:'S02 · 周报阻塞项汇总', task:'需求阻塞周报与通知', sessionId:'tr_weekly_blockers',
+    userAsk:'生成本周需求阻塞项周报，并发给各负责人', agentText:'正在汇总本周 TAPD 阻塞项…',
+    nodeSub:'汇总需求阻塞项…',
+    events:[
+      {loop:1, off:0, dur:110, node:'user', kind:'user', title:'用户提问 · 生成本周需求阻塞项周报', desc:'要求汇总阻塞需求，并按负责人分组发送通知。'},
+      {loop:1, off:130, dur:280, node:'memory', kind:'memory', title:'长期记忆检索 · 命中 2 条', desc:'命中「周报输出模板」「团队成员与负责人映射」。', ctx:'3.8k'},
+      {loop:1, off:430, dur:210, node:'skill', kind:'skill', title:'加载技能 · 周报生成规范', desc:'读取 SKILL.md，注入阻塞分级口径与收件人规则。', ctx:'3.8k'},
+      {loop:1, off:660, dur:140, node:'context', kind:'context', title:'组装上下文 · 3.8k / 24k', desc:'合并模板、规则与用户请求，准备首次推理。', ctx:'3.8k'},
+      {loop:1, off:820, dur:2600, node:'llm', kind:'llm', title:'大模型推理 #1 · 先拉取本周需求与缺陷', desc:'决定先查 TAPD，再按阻塞天数分级。', ctx:'3.8k',
+       span:{model:'qwen/qwen3-35b-a3b', input:4820, output:342, cost:0.00022, file:'agent/llm.py', think:'周报需要真实的需求状态与缺陷关联，先获取本周更新的需求列表与阻塞标记。'}},
+      {loop:1, off:3440, dur:300, node:'permission', kind:'permission', title:'权限校验 · 读需求、发邮件', desc:'校验通过：允许读取 TAPD 项目与批量发送站内邮件。'},
+      {loop:1, off:3760, dur:1650, node:'tool:mcp', kind:'tool', title:'MCP · TAPD 查询本周需求与缺陷', desc:'tapd-mcp / stories_get 返回 26 条需求、7 条阻塞项。', tool:'tapd-mcp / stories_get'},
+      {loop:1, off:5430, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 4.9k / 24k', desc:'需求与缺陷列表回填，进入第 2 圈推理。', ctx:'4.9k'},
+
+      {loop:2, off:5570, dur:2300, node:'llm', kind:'llm', title:'大模型推理 #2 · 聚合阻塞项并匹配负责人', desc:'按负责人分组，缺少排期信息时查询数据库。', ctx:'4.9k',
+       span:{model:'qwen/qwen3-35b-a3b', input:5610, output:276, cost:0.00018, file:'agent/llm.py', think:'7 条阻塞项涉及 4 位负责人，需要补充迭代排期与预计解除时间。'}},
+      {loop:2, off:7890, dur:1180, node:'tool:db', kind:'tool', title:'数据库 · 查询负责人与迭代排期', desc:'查询 owner_sprint_map，返回 18 行排期记录。', tool:'db / sql_query'},
+      {loop:2, off:9090, dur:130, node:'context', kind:'context', title:'工具结果回填上下文 · 5.6k / 24k', desc:'排期数据回填，进入第 3 圈推理。', ctx:'5.6k'},
+
+      {loop:3, off:9240, dur:1950, node:'llm', kind:'llm', title:'大模型推理 #3 · 生成周报正文并准备发送', desc:'按模板生成分组周报，调用邮件工具发送给负责人。', ctx:'5.6k',
+       span:{model:'qwen/qwen3-35b-a3b', input:6390, output:812, cost:0.00031, file:'agent/llm.py', think:'阻塞项与排期齐全，按模板输出风险摘要与解除建议，随后批量通知。'}},
+      {loop:3, off:11210, dur:1420, node:'tool:mail', kind:'tool', title:'邮件 · 发送周报至 4 位负责人', desc:'mail / send_batch 返回 4 封已投递。', tool:'mail / send_batch'},
+      {loop:3, off:12650, dur:120, node:'answer', kind:'answer', title:'回答 · 周报已生成并完成通知', desc:'输出阻塞清单摘要与邮件投递结果，会话结束。'}
+    ]
+  },
+  {
+    id:'S03', label:'S03 · 合同风险条款核对', task:'合作协议条款审查', sessionId:'tr_contract_review',
+    userAsk:'核对这份合作协议里的付款与违约条款风险', agentText:'正在解析条款并比对规则库…',
+    nodeSub:'核对付款违约条款…',
+    events:[
+      {loop:1, off:0, dur:110, node:'user', kind:'user', title:'用户提问 · 核对合作协议付款与违约条款', desc:'上传合作协议，要求标出高风险条款与修改建议。'},
+      {loop:1, off:130, dur:220, node:'skill', kind:'skill', title:'加载技能 · 合同审查规范', desc:'读取 SKILL.md，注入付款节点与违约金上限口径。', ctx:'5.2k'},
+      {loop:1, off:370, dur:240, node:'memory', kind:'memory', title:'长期记忆检索 · 命中 1 条', desc:'命中「历史风险条款清单」，包含 9 条既往驳回样例。', ctx:'5.2k'},
+      {loop:1, off:630, dur:120, node:'context', kind:'context', title:'组装上下文 · 5.2k / 24k', desc:'合并审查规范与历史样例，准备首次推理。', ctx:'5.2k'},
+      {loop:1, off:770, dur:3100, node:'llm', kind:'llm', title:'大模型推理 #1 · 先解析文档再做规则比对', desc:'决定先抽取结构化条款，再逐条匹配风控规则。', ctx:'5.2k',
+       span:{model:'qwen/qwen3-35b-a3b', input:6280, output:294, cost:0.00023, file:'agent/llm.py', think:'PDF 原文不适合直接判断，需要先在沙箱抽取条款与金额，再对照付款与违约规则。'}},
+      {loop:1, off:3890, dur:280, node:'permission', kind:'permission', title:'权限校验 · 文档解析与规则库', desc:'校验通过：允许在隔离沙箱解析上传文档。'},
+      {loop:1, off:4190, dur:1860, node:'tool:sandbox', kind:'tool', title:'沙箱 · 解析 PDF 抽取 18 条条款', desc:'sandbox / pdf_extract 输出条款编号、金额与期限。', tool:'sandbox / pdf_extract'},
+      {loop:1, off:6070, dur:130, node:'context', kind:'context', title:'工具结果回填上下文 · 6.8k / 24k', desc:'条款结构化结果回填，进入第 2 圈推理。', ctx:'6.8k'},
+
+      {loop:2, off:6220, dur:2750, node:'llm', kind:'llm', active:true, title:'大模型推理 #2 · 输出风险等级与修改建议', desc:'逐条比对违约金比例与付款前置条件，生成审查意见。', ctx:'6.8k',
+       span:{model:'qwen/qwen3-35b-a3b', input:7420, output:0, cost:0.00000, file:'agent/llm.py', think:'18 条条款中付款与违约部分共 6 条，正在标注超出上限的比例并拟定替代措辞。'}}
+    ]
+  },
+  {
+    id:'S04', label:'S04 · 线上告警根因定位', task:'接口 502 突增根因分析', sessionId:'tr_alert_rca',
+    userAsk:'定位昨晚接口 502 突增的根因并给出处置建议', agentText:'正在关联监控、日志与发布记录…',
+    nodeSub:'定位 502 突增根因…',
+    events:[
+      {loop:1, off:0, dur:110, node:'user', kind:'user', title:'用户提问 · 定位昨晚接口 502 突增根因', desc:'要求给出根因、影响范围与处置步骤。'},
+      {loop:1, off:130, dur:220, node:'memory', kind:'memory', title:'长期记忆检索 · 命中 2 条', desc:'命中「服务拓扑与值班表」「历史故障复盘索引」。', ctx:'2.9k'},
+      {loop:1, off:370, dur:130, node:'context', kind:'context', title:'组装上下文 · 2.9k / 24k', desc:'合并拓扑与值班信息，准备首次推理。', ctx:'2.9k'},
+      {loop:1, off:520, dur:2400, node:'llm', kind:'llm', title:'大模型推理 #1 · 先查监控指标与错误日志', desc:'决定按时间窗拉取 502 分布与网关日志。', ctx:'2.9k',
+       span:{model:'qwen/qwen3-35b-a3b', input:3910, output:265, cost:0.00017, file:'agent/llm.py', think:'先确认 502 的时间分布与集中接口，再判断是网关、连接池还是上游服务问题。'}},
+      {loop:1, off:2940, dur:260, node:'permission', kind:'permission', title:'权限校验 · 监控与日志读取', desc:'校验通过：允许读取监控指标与网关日志。'},
+      {loop:1, off:3220, dur:1320, node:'tool:db', kind:'tool', title:'数据库 · 查询 502 错误码分布', desc:'db / metrics_query 返回按分钟聚合的 96 行指标。', tool:'db / metrics_query'},
+      {loop:1, off:4560, dur:980, node:'tool:mcp', kind:'tool', title:'MCP · 拉取网关访问日志', desc:'gateway-mcp / logs_query 返回 320 条异常样本。', tool:'gateway-mcp / logs_query'},
+      {loop:1, off:5560, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 4.7k / 24k', desc:'指标与日志回填，进入第 2 圈推理。', ctx:'4.7k'},
+
+      {loop:2, off:5700, dur:2650, node:'llm', kind:'llm', title:'大模型推理 #2 · 怀疑连接池耗尽，需脚本聚合', desc:'用沙箱脚本按实例统计失败率与连接等待时长。', ctx:'4.7k',
+       span:{model:'qwen/qwen3-35b-a3b', input:5480, output:301, cost:0.00020, file:'agent/llm.py', think:'日志中大量 upstream connect timeout，需要聚合单实例连接数确认是否连接池打满。'}},
+      {loop:2, off:8370, dur:760, node:'tool:sandbox', kind:'tool', error:true, title:'沙箱 · 统计脚本执行超时', desc:'sandbox / python_run 在 760ms 后超时，需缩小时间窗重试。', tool:'sandbox / python_run', errorDesc:'TimeoutError: 采样窗口过大，执行超过 500ms 上限'},
+      {loop:2, off:9150, dur:1240, node:'tool:sandbox', kind:'tool', title:'沙箱 · 缩小时间窗后重试成功', desc:'按 10 分钟窗口分片统计，定位到 2 个实例连接数打满。', tool:'sandbox / python_run'},
+      {loop:2, off:10410, dur:130, node:'context', kind:'context', title:'工具结果回填上下文 · 5.4k / 24k', desc:'分片统计结果回填，进入第 3 圈推理。', ctx:'5.4k'},
+
+      {loop:3, off:10560, dur:2300, node:'llm', kind:'llm', title:'大模型推理 #3 · 关联昨晚发布记录', desc:'查询当晚变更，确认连接池参数是否被修改。', ctx:'5.4k',
+       span:{model:'qwen/qwen3-35b-a3b', input:6120, output:248, cost:0.00019, file:'agent/llm.py', think:'连接数打满通常伴随配置变更或流量突增，需关联 TAPD 发布记录核实。'}},
+      {loop:3, off:12880, dur:1120, node:'tool:mcp', kind:'tool', title:'MCP · TAPD 查询最近发布与变更', desc:'tapd-mcp / releases_get 返回 3 条变更，含连接池上限下调。', tool:'tapd-mcp / releases_get'},
+      {loop:3, off:14020, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 6.1k / 24k', desc:'发布记录回填，进入第 4 圈推理。', ctx:'6.1k'},
+
+      {loop:4, off:14160, dur:2500, node:'llm', kind:'llm', title:'大模型推理 #4 · 汇总根因并拟定回滚建议', desc:'确认根因为连接池上限下调，准备通知值班群。', ctx:'6.1k',
+       span:{model:'qwen/qwen3-35b-a3b', input:6890, output:640, cost:0.00028, file:'agent/llm.py', think:'21:14 的发布将连接池上限由 120 下调至 40，与 502 起始时间吻合，建议回滚并扩容。'}},
+      {loop:4, off:16680, dur:1180, node:'tool:mail', kind:'tool', title:'邮件 · 通知值班群与负责人', desc:'mail / send_alert 已投递根因报告与回滚步骤。', tool:'mail / send_alert'},
+      {loop:4, off:17880, dur:120, node:'answer', kind:'answer', title:'回答 · 已输出根因报告与处置步骤', desc:'给出时间线、根因与回滚建议，会话结束。'}
+    ]
+  }
 ];
+let EVENTS = [];
+let MAX_OFF = 0;
+let TOTAL_LOOPS = 0;
 
 const state = {
-  idx: 0, playing: true, selectedNode: null, selectedEvent: null,
+  idx: 0, sessionIdx: 0, playing: true, selectedNode: null, selectedEvent: null,
   nodeStatus: {}, calls: 0, tokensIn: 0, tokensOut: 0, cost: 0
 };
 const $ = id => document.getElementById(id);
-const MAX_OFF = Math.max(...EVENTS.map(e => e.off + e.dur));
 function fmtTime(ms) { return '00:' + (ms / 1000).toFixed(1).padStart(4, '0'); }
 function fmtDur(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms'; }
 
@@ -608,8 +719,8 @@ function applyEvent(ev, i) {
     state.cost += ev.span.cost;
   }
   const prev = state.nodeStatus[ev.node];
-  state.nodeStatus[ev.node] = ev.active ? 'active' : 'done';
-  if (prev === 'active' && !ev.active) state.nodeStatus[ev.node] = 'done';
+  state.nodeStatus[ev.node] = ev.error ? 'error' : (ev.active ? 'active' : 'done');
+  if (prev === 'active' && !ev.active && !ev.error) state.nodeStatus[ev.node] = 'done';
   if (ev.kind === 'llm') state.nodeStatus.llm = ev.active ? 'active' : 'done';
   if (ev.kind === 'context') state.nodeStatus.context = 'done';
   state.selectedEvent = i;
@@ -622,14 +733,15 @@ function renderTop() {
   $('tokenOut').textContent = state.tokensOut.toLocaleString();
   $('costVal').textContent = '$' + state.cost.toFixed(4);
   const loop = state.idx ? EVENTS[state.idx - 1].loop : 0;
-  $('loopPill').textContent = loop + ' / 12';
-  $('loopBig').textContent = loop + ' / 12';
+  $('loopPill').textContent = loop + ' / ' + TOTAL_LOOPS;
+  $('loopBig').textContent = loop + ' / ' + TOTAL_LOOPS;
   $('pauseBtn').textContent = state.playing ? '暂停' : '继续';
   const finished = state.idx >= EVENTS.length;
+  const answered = finished && !EVENTS[EVENTS.length - 1].active;
   $('liveBadge').classList.toggle('paused', !state.playing || finished);
   $('liveText').textContent = finished ? 'TRACE DONE' : (state.playing ? 'LIVE TRACE' : 'PAUSED');
-  $('chatStatus').classList.toggle('done', finished);
-  $('chatStatusText').textContent = finished ? '已生成回答 · 右侧查看完整执行流程' : '思考中 · 右侧查看执行流程';
+  $('chatStatus').classList.toggle('done', answered);
+  $('chatStatusText').textContent = answered ? '已生成回答 · 右侧查看完整执行流程' : '思考中 · 右侧查看执行流程';
 }
 
 function renderFeed() {
@@ -639,8 +751,8 @@ function renderFeed() {
   feed.innerHTML = items.map((ev, i) => {
     const hidden = state.selectedNode && ev.node !== state.selectedNode;
     const active = ev.active && i === state.idx - 1;
-    const cls = ['feed-item', hidden ? 'hidden' : '', active ? 'active' : 'is-done', state.selectedEvent === i ? 'selected' : ''].join(' ');
-    const [code, kindClass] = KIND_CODE[ev.kind] || ['EVT', ''];
+    const cls = ['feed-item', hidden ? 'hidden' : '', ev.error ? 'is-error' : (active ? 'active' : 'is-done'), state.selectedEvent === i ? 'selected' : ''].join(' ');
+    const [code, kindClass] = ev.error ? ['ERR', 'k-error'] : (KIND_CODE[ev.kind] || ['EVT', '']);
     return `<div class="${cls}" data-i="${i}" tabindex="0" role="button">
       <span class="feed-dot"></span>
       <span class="feed-time">${fmtTime(ev.off)}</span>
@@ -697,12 +809,12 @@ function renderGraph() {
     });
   });
   const ret = $('e-return');
-  const retActive = state.nodeStatus['tool:resume'] === 'active' || state.nodeStatus['tool:db'] === 'active';
+  const retActive = ['tool:resume', 'tool:db', 'tool:sandbox', 'tool:mcp', 'tool:mail'].some(k => state.nodeStatus[k] === 'active');
   ret.classList.toggle('active', retActive);
   ret.setAttribute('marker-end', retActive ? 'url(#ah-active)' : 'url(#ah)');
   $('ctxSize').textContent = (last && last.ctx ? last.ctx : '0k') + ' / 24k';
   $('llmState').textContent = state.nodeStatus.llm === 'active' ? '思考中' : (state.nodeStatus.llm === 'done' ? '已推理' : '等待中');
-  $('permState').textContent = state.nodeStatus.permission === 'done' ? '画图表' : '未校验';
+  $('permState').textContent = state.nodeStatus.permission === 'done' ? '已通过' : '未校验';
   $('graphHint').textContent = last ? ('第 ' + last.loop + ' 圈 · ' + NAMES[last.node] + (last.active ? ' 执行中' : ' 已完成')) : '等待事件';
 }
 
@@ -742,10 +854,11 @@ function renderDetail() {
     box.innerHTML = '<div class="empty">点击执行流或时间线查看 Span 详情</div>';
     return;
   }
-  $('detailKind').textContent = NAMES[ev.node] + ' · ' + (ev.active ? '执行中' : '已完成');
+  const status = ev.error ? '执行失败' : (ev.active ? '执行中' : '已完成');
+  $('detailKind').textContent = NAMES[ev.node] + ' · ' + status;
   let html = `<div class="detail-head"><i class="detail-led ${ev.active ? 'active' : ''}"></i>
       <span class="detail-title">${NAMES[ev.node]}</span>
-      <span class="status-tag ${ev.active ? 'active' : ''}">${ev.active ? '执行中' : '已完成'}</span></div>
+      <span class="status-tag ${ev.error ? 'error' : (ev.active ? 'active' : '')}">${status}</span></div>
     <div class="detail-desc">${ev.desc}</div>`;
   if (ev.span) {
     html += `<div><span class="file-tag">${ev.span.file}</span></div>
@@ -762,7 +875,8 @@ function renderDetail() {
       <span class="k">类型</span><span class="v mono">${ev.kind}</span>
       ${ev.tool ? `<span class="k">工具</span><span class="v mono">${ev.tool}</span>` : ''}
       <span class="k">耗时</span><span class="v">${fmtDur(ev.dur)}</span>
-      <span class="k">圈数</span><span class="v">第 ${ev.loop} / 12 圈</span>
+      ${ev.errorDesc ? `<span class="k">错误</span><span class="v mono" style="color:var(--danger)">${ev.errorDesc}</span>` : ''}
+      <span class="k">圈数</span><span class="v">第 ${ev.loop} / ${TOTAL_LOOPS} 圈</span>
     </div>`;
   }
   box.innerHTML = html;
@@ -794,6 +908,27 @@ $('pauseBtn').addEventListener('click', () => {
 });
 $('replayBtn').addEventListener('click', replay);
 $('filterChip').addEventListener('click', () => { state.selectedNode = null; render(); });
+function loadSession(i) {
+  stopTimer();
+  const s = SESSIONS[i];
+  state.sessionIdx = i;
+  $('sessionSelect').value = String(i);
+  EVENTS = s.events;
+  MAX_OFF = Math.max(...EVENTS.map(e => e.off + e.dur));
+  TOTAL_LOOPS = Math.max(...EVENTS.map(e => e.loop));
+  Object.assign(state, {idx:0, playing:true, selectedNode:null, selectedEvent:null, nodeStatus:{}, calls:0, tokensIn:0, tokensOut:0, cost:0});
+  $('metaTask').textContent = s.task;
+  $('metaSessionId').textContent = s.sessionId;
+  $('chatUserText').textContent = s.userAsk;
+  $('chatAgentText').textContent = s.agentText;
+  $('userNodeSub').textContent = s.nodeSub;
+  $('feed').innerHTML = '';
+  $('timeline').innerHTML = '';
+  render();
+  start();
+}
+$('sessionSelect').innerHTML = SESSIONS.map((s, i) => `<option value="${i}">${s.label}</option>`).join('');
+$('sessionSelect').addEventListener('change', e => loadSession(+e.target.value));
 document.querySelectorAll('.node').forEach(el => {
   const pick = () => {
     const n = el.dataset.node;
@@ -804,7 +939,7 @@ document.querySelectorAll('.node').forEach(el => {
   el.addEventListener('click', pick);
   el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
 });
-start();
+loadSession(0);
 </script>
 </body>
 </html>
