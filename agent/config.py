@@ -1,0 +1,82 @@
+"""配置读取：环境变量优先，其次 .env 文件；密钥不落代码。"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_dotenv(path: Path | None = None) -> None:
+    """极简 .env 解析，仅填充尚未设置的环境变量。"""
+    target = path or (ROOT / ".env")
+    if not target.is_file():
+        return
+    for raw in target.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key:
+            os.environ.setdefault(key, value)
+
+
+def _float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+def _int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+@dataclass(frozen=True)
+class Settings:
+    api_key: str
+    base_url: str
+    model: str
+    thinking: bool
+    reasoning_effort: str
+    timeout: float
+    host: str
+    port: int
+    # DeepSeek 官方单价（人民币 / 百万 token），按 deepseek-flash 峰谷定价默认值；
+    # 可通过 .env 覆盖以适配模型变更或账号协议价。
+    price_hit_offpeak: float
+    price_miss_offpeak: float
+    price_out_offpeak: float
+    price_hit_peak: float
+    price_miss_peak: float
+    price_out_peak: float
+
+    @property
+    def endpoint(self) -> str:
+        return self.base_url.rstrip("/") + "/chat/completions"
+
+
+def get_settings() -> Settings:
+    load_dotenv()
+    thinking = os.environ.get("DEEPSEEK_THINKING", "disabled").strip().lower()
+    return Settings(
+        api_key=os.environ.get("DEEPSEEK_API_KEY", "").strip(),
+        base_url=os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip(),
+        model=os.environ.get("DEEPSEEK_MODEL", "deepseek-flash").strip(),
+        thinking=thinking in ("1", "true", "yes", "enabled", "on"),
+        reasoning_effort=os.environ.get("DEEPSEEK_REASONING_EFFORT", "low").strip(),
+        timeout=_float("DEEPSEEK_TIMEOUT", 120.0),
+        host=os.environ.get("HOST", "127.0.0.1").strip(),
+        port=_int("PORT", 8000),
+        price_hit_offpeak=_float("DEEPSEEK_PRICE_HIT_OFFPEAK", 0.02),
+        price_miss_offpeak=_float("DEEPSEEK_PRICE_MISS_OFFPEAK", 1.0),
+        price_out_offpeak=_float("DEEPSEEK_PRICE_OUT_OFFPEAK", 4.0),
+        price_hit_peak=_float("DEEPSEEK_PRICE_HIT_PEAK", 0.04),
+        price_miss_peak=_float("DEEPSEEK_PRICE_MISS_PEAK", 2.0),
+        price_out_peak=_float("DEEPSEEK_PRICE_OUT_PEAK", 8.0),
+    )

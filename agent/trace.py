@@ -1,0 +1,110 @@
+"""统一 Span/Event 轨迹模型：与前端 index.html 的事件字段保持一致。"""
+from __future__ import annotations
+
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from .config import Settings
+
+CN_TZ = timezone(timedelta(hours=8))
+
+
+def now_iso() -> str:
+    return datetime.now(CN_TZ).isoformat(timespec="milliseconds")
+
+
+def _is_peak() -> bool:
+    """北京时间周一至周五 9:00-12:00、14:00-18:00 为高峰时段。"""
+    now = datetime.now(CN_TZ)
+    return now.weekday() < 5 and (9 <= now.hour < 12 or 14 <= now.hour < 18)
+
+
+def estimate_cost(settings: Settings, usage: dict[str, Any] | None) -> float:
+    """按 DeepSeek 峰谷单价估算人民币费用（不含服务端联网等按次计费项）。"""
+    usage = usage or {}
+    prompt = int(usage.get("prompt_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or 0)
+    details = usage.get("prompt_tokens_details") or {}
+    cached = int(
+        usage.get("prompt_cache_hit_tokens")
+        or (details.get("cached_tokens") if isinstance(details, dict) else 0)
+        or 0
+    )
+    cached = min(max(cached, 0), prompt)
+    miss = prompt - cached
+    peak = _is_peak()
+    hit_rate = settings.price_hit_peak if peak else settings.price_hit_offpeak
+    miss_rate = settings.price_miss_peak if peak else settings.price_miss_offpeak
+    out_rate = settings.price_out_peak if peak else settings.price_out_offpeak
+    return (cached * hit_rate + miss * miss_rate + completion * out_rate) / 1_000_000
+
+
+def make_event(
+    seq: int,
+    *,
+    node: str,
+    kind: str,
+    title: str,
+    desc: str,
+    off: float,
+    dur: float,
+    loop: int = 1,
+    ctx: str | None = None,
+    span: dict[str, Any] | None = None,
+    error: bool = False,
+    error_desc: str | None = None,
+    active: bool = False,
+) -> dict[str, Any]:
+    ev: dict[str, Any] = {
+        "seq": seq,
+        "ts": now_iso(),
+        "loop": loop,
+        "off": round(off),
+        "dur": max(round(dur), 1),
+        "node": node,
+        "kind": kind,
+        "title": title,
+        "desc": desc,
+    }
+    if ctx is not None:
+        ev["ctx"] = ctx
+    if span is not None:
+        ev["span"] = span
+    if error:
+        ev["error"] = True
+    if error_desc:
+        ev["errorDesc"] = error_desc
+    if active:
+        ev["active"] = True
+    return ev
+
+
+def build_llm_span(
+    settings: Settings,
+    *,
+    usage: dict[str, Any] | None = None,
+    cost: float = 0.0,
+    reasoning: str = "",
+) -> dict[str, Any]:
+    usage = usage or {}
+    think = reasoning.strip() or (
+        "单次聊天模式：未启用思考链，无工具调用与历史上下文，直接由模型生成回答。"
+        if not settings.thinking
+        else "思考模式已开启，等待思维链输出…"
+    )
+    if len(think) > 800:
+        think = think[:800] + "…"
+    return {
+        "model": settings.model,
+        "input": int(usage.get("prompt_tokens") or 0),
+        "output": int(usage.get("completion_tokens") or 0),
+        "cost": round(cost, 6),
+        "file": "agent/deepseek.py",
+        "think": think,
+    }
+
+
+def truncate(text: str, limit: int = 40) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit] + "…"

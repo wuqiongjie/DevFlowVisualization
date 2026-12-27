@@ -251,13 +251,22 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 }
 .chat-input { flex: 0 0 auto; padding: 10px 12px; border-top: 1px solid var(--border-strong); background: var(--surface-2); }
 .chat-input-box {
+  display: block; width: 100%; min-height: 46px; resize: none; outline: none;
   border: 1px solid var(--border-strong); border-radius: var(--r-sm);
-  padding: 9px 10px; color: var(--text-3); font-size: var(--fs-caption);
+  padding: 9px 10px; color: var(--text); font-size: var(--fs-caption); line-height: 1.6;
   font-family: var(--font-mono); background: var(--canvas);
   box-shadow: inset 0 1px 3px rgba(0,0,0,.45);
 }
-.chat-input-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
-.chat-placeholder { font-size: var(--fs-caption); color: var(--text-3); }
+.chat-input-box::placeholder { color: var(--text-3); }
+.chat-input-box:focus { border-color: var(--accent); box-shadow: inset 0 1px 3px rgba(0,0,0,.45), 0 0 0 2px var(--accent); }
+.chat-input-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.chat-placeholder { font-size: var(--fs-caption); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.answer-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-error {
+  margin-top: 6px; padding: 8px 10px; border-left: 3px solid var(--danger);
+  background: var(--danger-soft); color: var(--text); font-size: var(--fs-caption);
+  line-height: 1.6; overflow-wrap: anywhere;
+}
 
 .feed { flex: 1; min-height: 0; overflow-y: auto; padding: 0; }
 .feed-item {
@@ -383,32 +392,18 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 <body>
 <div class="app">
   <main class="workspace">
-    <section class="panel" aria-label="Agent 会话窗占位">
-      <div class="panel-head"><span class="panel-idx">01</span>会话终端 <span class="hint">SESSION // 占位</span></div>
+    <section class="panel" aria-label="Agent 会话窗">
+      <div class="panel-head"><span class="panel-idx">01</span>会话终端 <span class="hint" id="chatHint">SESSION // 单次聊天</span></div>
       <div class="chat-meta">
         <div class="chat-meta-title">SESSION PARAMS</div>
-        <div class="chat-meta-row"><span>任务</span><span id="metaTask">职位阶段分析</span></div>
-        <div class="chat-meta-row"><span>会话 ID</span><span id="metaSessionId">tr_placeholder</span></div>
-        <div class="chat-meta-row"><span>通道</span><span>agent / trace</span></div>
+        <div class="chat-meta-row"><span>任务</span><span id="metaTask">单次聊天（DeepSeek）</span></div>
+        <div class="chat-meta-row"><span>会话 ID</span><span id="metaSessionId">live_single_turn</span></div>
+        <div class="chat-meta-row"><span>通道</span><span id="metaChannel">agent / deepseek</span></div>
       </div>
-      <div class="chat-body">
-        <div class="msg user">
-          <div class="msg-role">&gt; 用户</div>
-          <div class="bubble" id="chatUserText">各个职位现在卡在哪个阶段？</div>
-        </div>
-        <div class="msg agent">
-          <div class="msg-role">AGENT</div>
-          <div class="bubble">
-            <div id="chatAgentText">正在梳理各职位的阶段数据…</div>
-            <div class="skeleton"><i class="sk-line w1"></i><i class="sk-line w2"></i><i class="sk-line w3"></i></div>
-            <div class="chat-status" id="chatStatus"><span class="dot"></span><span id="chatStatusText">思考中 · 右侧查看执行流水</span></div>
-          </div>
-        </div>
-        <div class="chat-divider">// 聊天窗占位 · 后续接入真实对话消息</div>
-      </div>
+      <div class="chat-body" id="chatBody"></div>
       <div class="chat-input">
-        <div class="chat-input-box">&gt; 输入消息，与 Agent 对话（占位）</div>
-        <div class="chat-input-bar"><span class="chat-placeholder">对话区暂不可输入</span><button type="button" disabled>发送</button></div>
+        <textarea id="chatInput" class="chat-input-box" rows="2" placeholder="&gt; 输入消息，与 Agent 单次对话…" aria-label="输入消息"></textarea>
+        <div class="chat-input-bar"><span class="chat-placeholder" id="chatPlaceholder">输入内容后按 Enter 或点击发送</span><button id="sendBtn" type="button" disabled>发送</button></div>
       </div>
     </section>
 
@@ -446,7 +441,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
     <div class="stat">
       <div class="metric"><span class="metric-k">CALLS</span><span class="metric-v" id="callCount">0</span></div>
       <div class="metric"><span class="metric-k">TOKENS IN / OUT</span><span class="metric-v"><span id="tokenIn">0</span> <i>/</i> <span id="tokenOut">0</span></span></div>
-      <div class="metric"><span class="metric-k">COST</span><span class="metric-v" id="costVal">$0.0000</span></div>
+      <div class="metric"><span class="metric-k">COST ¥</span><span class="metric-v" id="costVal">¥0.0000</span></div>
       <div class="metric loop-metric"><span class="metric-k">LOOP</span><span class="metric-v" id="loopPill">0 / 12</span></div>
     </div>
   </footer>
@@ -569,27 +564,39 @@ const SESSIONS = [
     ]
   }
 ];
+const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8000';
+const LIVE_SESSION = {
+  id: 'LIVE', label: 'LIVE · 真实单次对话', task: '单次聊天（DeepSeek）', sessionId: 'live_single_turn',
+  userAsk: '', agentText: '', events: [], live: true
+};
+SESSIONS.unshift(LIVE_SESSION);
+
 let EVENTS = [];
 let MAX_OFF = 0;
 let TOTAL_LOOPS = 0;
 
 const state = {
   idx: 0, sessionIdx: 0, playing: true, filterNode: null, selectedEvent: null,
-  calls: 0, tokensIn: 0, tokensOut: 0, cost: 0
+  calls: 0, tokensIn: 0, tokensOut: 0, cost: 0,
+  live: true, busy: false, liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '', controller: null
 };
 const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function fmtTime(ms) { return '00:' + (ms / 1000).toFixed(1).padStart(4, '0'); }
 function fmtDur(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms'; }
 
+function recomputeStats() {
+  const items = EVENTS.slice(0, state.idx);
+  state.calls = items.length;
+  state.tokensIn = items.reduce((n, ev) => n + (ev.span ? ev.span.input : 0), 0);
+  state.tokensOut = items.reduce((n, ev) => n + (ev.span ? ev.span.output : 0), 0);
+  state.cost = items.reduce((n, ev) => n + (ev.span ? ev.span.cost : 0), 0);
+}
+
 function applyEvent(ev, i) {
   state.idx = i + 1;
-  state.calls++;
-  if (ev.span) {
-    state.tokensIn += ev.span.input;
-    state.tokensOut += ev.span.output;
-    state.cost += ev.span.cost;
-  }
   state.selectedEvent = i;
+  recomputeStats();
   render();
 }
 
@@ -597,16 +604,64 @@ function renderTop() {
   $('callCount').textContent = state.calls;
   $('tokenIn').textContent = state.tokensIn.toLocaleString();
   $('tokenOut').textContent = state.tokensOut.toLocaleString();
-  $('costVal').textContent = '$' + state.cost.toFixed(4);
+  $('costVal').textContent = '¥' + state.cost.toFixed(4);
   const loop = state.idx ? EVENTS[state.idx - 1].loop : 0;
   $('loopPill').textContent = loop + ' / ' + TOTAL_LOOPS;
   $('pauseBtn').textContent = state.playing ? '暂停' : '继续';
-  const finished = state.idx >= EVENTS.length;
-  const answered = finished && !EVENTS[EVENTS.length - 1].active;
+  const finished = EVENTS.length > 0 && state.idx >= EVENTS.length;
   $('liveBadge').classList.toggle('paused', !state.playing || finished);
   $('liveText').textContent = finished ? 'TRACE DONE' : (state.playing ? 'LIVE TRACE' : 'PAUSED');
-  $('chatStatus').classList.toggle('done', answered);
-  $('chatStatusText').textContent = answered ? '已生成回答 · 右侧查看完整执行流水' : '思考中 · 右侧查看执行流水';
+}
+
+function renderChat() {
+  const box = $('chatBody');
+  const s = SESSIONS[state.sessionIdx];
+  const skeleton = '<div class="skeleton"><i class="sk-line w1"></i><i class="sk-line w2"></i><i class="sk-line w3"></i></div>';
+  if (s.live) {
+    const busy = state.busy;
+    const statusText = state.liveError
+      ? '调用失败 · 右侧查看错误事件'
+      : (busy ? (state.liveReasoning ? '生成中 · 思维链输出中…' : '生成中 · 右侧查看执行流水') : '已生成回答 · 右侧查看执行流水');
+    let html = state.liveAsk
+      ? `<div class="msg user"><div class="msg-role">&gt; 用户</div><div class="bubble">${esc(state.liveAsk)}</div></div>`
+      : '<div class="empty">等待提问 · 输入消息后开始单次对话</div>';
+    if (state.liveAnswer) {
+      html += `<div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">
+        <div class="answer-text" id="liveAnswerText">${esc(state.liveAnswer)}</div>
+        <div class="chat-status ${busy ? '' : 'done'}"><span class="dot"></span><span>${esc(statusText)}</span></div>
+      </div></div>`;
+    } else if (busy) {
+      html += `<div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">${skeleton}
+        <div class="chat-status"><span class="dot"></span><span>${esc(statusText)}</span></div></div></div>`;
+    }
+    if (state.liveError) {
+      html += `<div class="msg agent"><div class="msg-role">ERROR</div><div class="bubble"><div class="chat-error">${esc(state.liveError)}</div></div></div>`;
+    }
+    html += '<div class="chat-divider">// 单次聊天 · 无历史上下文 · 不保留会话状态</div>';
+    box.innerHTML = html;
+  } else {
+    const finished = state.idx >= EVENTS.length;
+    const answered = finished && EVENTS.length > 0 && !EVENTS[EVENTS.length - 1].active;
+    box.innerHTML = `<div class="msg user"><div class="msg-role">&gt; 用户</div><div class="bubble">${esc(s.userAsk)}</div></div>
+      <div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">
+        <div>${esc(s.agentText)}</div>${skeleton}
+        <div class="chat-status ${answered ? 'done' : ''}"><span class="dot"></span><span>${answered ? '已生成回答 · 右侧查看完整执行流水' : '思考中 · 右侧查看执行流水'}</span></div>
+      </div></div>
+      <div class="chat-divider">// 演示会话 · 输入消息可切换至真实单次对话</div>`;
+  }
+  if (box.scrollHeight) box.scrollTop = box.scrollHeight;
+}
+
+function updateSend() {
+  const input = $('chatInput');
+  const canSend = !state.busy && input.value.trim().length > 0;
+  $('sendBtn').disabled = !canSend;
+  const liveBusy = state.busy && state.sessionIdx === 0;
+  $('pauseBtn').disabled = liveBusy;
+  $('replayBtn').disabled = liveBusy;
+  $('chatPlaceholder').textContent = state.busy
+    ? '正在调用 DeepSeek…'
+    : (canSend ? 'Enter 发送 · Shift+Enter 换行' : '输入内容后按 Enter 或点击发送');
 }
 
 function renderFeed() {
@@ -623,7 +678,7 @@ function renderFeed() {
       <span class="feed-dot"></span>
       <span class="feed-time">${fmtTime(ev.off)}</span>
       <span class="feed-kind ${kindClass}">${code}</span>
-      <div class="feed-body"><div class="feed-title">${ev.title}</div>
+      <div class="feed-body"><div class="feed-title">${esc(ev.title)}</div>
       <div class="feed-meta">${NAMES[ev.node]} · 第 ${ev.loop} 圈</div></div>
       <span class="feed-dur">${fmtDur(ev.dur)}</span></div>`;
   }).join('');
@@ -659,7 +714,7 @@ function renderTimeline() {
     const left = (ev.off * scale).toFixed(2);
     const width = Math.max((ev.dur * scale).toFixed(2), 0.8);
     return `<div class="tl-row ${state.selectedEvent === i ? 'selected' : ''}" data-i="${i}" tabindex="0" role="button">
-      <span class="tl-name" title="${ev.title}">${NAMES[ev.node]}</span>
+      <span class="tl-name" title="${esc(ev.title)}">${NAMES[ev.node]}</span>
       <div class="tl-track"><div class="tl-bar ${ev.kind}" style="left:${left}%;width:${width}%"></div></div>
       <span class="tl-dur">${fmtDur(ev.dur)}</span></div>`;
   }).join('');
@@ -690,30 +745,30 @@ function renderDetail() {
   let html = `<div class="detail-head"><i class="detail-led ${ev.active ? 'active' : ''}"></i>
       <span class="detail-title">${NAMES[ev.node]}</span>
       <span class="status-tag ${ev.error ? 'error' : (ev.active ? 'active' : '')}">${status}</span></div>
-    <div class="detail-desc">${ev.desc}</div>`;
+    <div class="detail-desc">${esc(ev.desc)}</div>`;
   if (ev.span) {
-    html += `<div><span class="file-tag">${ev.span.file}</span></div>
+    html += `<div><span class="file-tag">${esc(ev.span.file)}</span></div>
       <div class="kv">
-        <span class="k">模型</span><span class="v mono">${ev.span.model}</span>
+        <span class="k">模型</span><span class="v mono">${esc(ev.span.model)}</span>
         <span class="k">输入</span><span class="v">${ev.span.input.toLocaleString()} token</span>
         <span class="k">输出</span><span class="v">${ev.span.output.toLocaleString()} token</span>
-        <span class="k">费用</span><span class="v">$${ev.span.cost.toFixed(5)}</span>
+        <span class="k">费用</span><span class="v">¥${ev.span.cost.toFixed(5)}</span>
         <span class="k">耗时</span><span class="v">${fmtDur(ev.dur)}</span>
       </div>
-      <div class="think"><b>REASONING · 思考</b>${ev.span.think}</div>`;
+      <div class="think"><b>REASONING · 思考</b>${esc(ev.span.think)}</div>`;
   } else {
     html += `<div class="kv">
-      <span class="k">类型</span><span class="v mono">${ev.kind}</span>
-      ${ev.tool ? `<span class="k">工具</span><span class="v mono">${ev.tool}</span>` : ''}
+      <span class="k">类型</span><span class="v mono">${esc(ev.kind)}</span>
+      ${ev.tool ? `<span class="k">工具</span><span class="v mono">${esc(ev.tool)}</span>` : ''}
       <span class="k">耗时</span><span class="v">${fmtDur(ev.dur)}</span>
-      ${ev.errorDesc ? `<span class="k">错误</span><span class="v mono" style="color:var(--danger)">${ev.errorDesc}</span>` : ''}
+      ${ev.errorDesc ? `<span class="k">错误</span><span class="v mono" style="color:var(--danger)">${esc(ev.errorDesc)}</span>` : ''}
       <span class="k">圈数</span><span class="v">第 ${ev.loop} / ${TOTAL_LOOPS} 圈</span>
     </div>`;
   }
   box.innerHTML = html;
 }
 
-function render() { renderTop(); renderFeed(); renderTimeline(); renderDetail(); }
+function render() { renderTop(); renderChat(); renderFeed(); renderTimeline(); renderDetail(); }
 let timer = null;
 function stopTimer() { if (timer) { clearTimeout(timer); timer = null; } }
 function tick() {
@@ -725,13 +780,15 @@ function tick() {
 }
 function start() { stopTimer(); state.playing = true; tick(); }
 function replay() {
-  Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null, calls:0, tokensIn:0, tokensOut:0, cost:0});
+  if (state.busy || !EVENTS.length) return;
+  Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null});
   $('feed').innerHTML = '';
   $('timeline').innerHTML = '';
   render();
   start();
 }
 $('pauseBtn').addEventListener('click', () => {
+  if (state.busy || !EVENTS.length) return;
   if (state.idx >= EVENTS.length) { replay(); return; }
   state.playing = !state.playing;
   if (state.playing) tick(); else stopTimer();
@@ -739,27 +796,149 @@ $('pauseBtn').addEventListener('click', () => {
 });
 $('replayBtn').addEventListener('click', replay);
 $('filterChip').addEventListener('click', () => { state.filterNode = null; render(); });
+
+function upsertLiveEvent(seq, ev) {
+  if (state.sessionIdx !== 0) return;
+  const i = seq - 1;
+  EVENTS[i] = ev;
+  LIVE_SESSION.events = EVENTS;
+  MAX_OFF = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.off + e.dur));
+  if (i < state.idx) {
+    state.selectedEvent = Math.min(state.selectedEvent, state.idx - 1);
+    recomputeStats();
+    render();
+  } else if (i === state.idx) {
+    applyEvent(ev, i);
+  } else {
+    render();
+  }
+}
+
+async function sendChat() {
+  const text = $('chatInput').value.trim();
+  if (!text || state.busy) return;
+  loadSession(0);
+  LIVE_SESSION.events = [];
+  LIVE_SESSION.sessionId = 'live_' + Date.now().toString(36);
+  EVENTS = LIVE_SESSION.events;
+  MAX_OFF = 1;
+  TOTAL_LOOPS = 1;
+  Object.assign(state, {
+    idx: 0, playing: true, filterNode: null, selectedEvent: null,
+    live: true, busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '',
+    controller: new AbortController()
+  });
+  $('metaTask').textContent = '单次聊天（DeepSeek）';
+  $('metaSessionId').textContent = LIVE_SESSION.sessionId;
+  $('chatInput').value = '';
+  $('feed').innerHTML = '';
+  $('timeline').innerHTML = '';
+  updateSend();
+  render();
+
+  const handleSSE = block => {
+    let type = 'message', data = '';
+    for (const line of block.replace(/\r/g, '').split('\n')) {
+      if (line.startsWith('event:')) type = line.slice(6).trim();
+      else if (line.startsWith('data:')) data += line.slice(5).trim();
+    }
+    if (!data) return;
+    let msg;
+    try { msg = JSON.parse(data); } catch (_) { return; }
+    if (type === 'span') upsertLiveEvent(msg.seq, msg.event);
+    else if (type === 'delta') {
+      state.liveAnswer += msg.content;
+      const el = $('liveAnswerText');
+      if (el) { el.textContent = state.liveAnswer; $('chatBody').scrollTop = $('chatBody').scrollHeight; }
+      else renderChat();
+    } else if (type === 'reasoning') {
+      state.liveReasoning += msg.content;
+      const llm = EVENTS[2];
+      if (llm && llm.span) {
+        llm.span.think = state.liveReasoning;
+        if (state.selectedEvent === 2) renderDetail();
+      }
+      renderChat();
+    } else if (type === 'done') {
+      state.liveError = '';
+      render();
+    } else if (type === 'error') {
+      state.liveError = msg.message || '调用失败';
+      render();
+    }
+  };
+
+  let buffer = '';
+  const decoder = new TextDecoder('utf-8');
+  try {
+    const res = await fetch(API_BASE + '/api/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text }),
+      signal: state.controller.signal
+    });
+    if (!res.ok || !res.body) {
+      throw new Error('无法连接到 Agent 服务（HTTP ' + res.status + '）。请先运行 python -m uvicorn agent.server:app');
+    }
+    const reader = res.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let pos;
+      while ((pos = buffer.indexOf('\n\n')) !== -1) {
+        handleSSE(buffer.slice(0, pos));
+        buffer = buffer.slice(pos + 2);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handleSSE(buffer);
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      state.liveError = err.message || String(err);
+    }
+  } finally {
+    state.busy = false;
+    state.controller = null;
+    updateSend();
+    render();
+  }
+}
+
 function loadSession(i) {
+  if (state.controller) { state.controller.abort(); state.controller = null; state.busy = false; }
   stopTimer();
   const s = SESSIONS[i];
   state.sessionIdx = i;
+  state.live = !!s.live;
   $('sessionSelect').value = String(i);
   EVENTS = s.events;
-  MAX_OFF = Math.max(...EVENTS.map(e => e.off + e.dur));
-  TOTAL_LOOPS = Math.max(...EVENTS.map(e => e.loop));
-  Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null, calls:0, tokensIn:0, tokensOut:0, cost:0});
+  MAX_OFF = EVENTS.length ? Math.max(...EVENTS.map(e => e.off + e.dur)) : 1;
+  TOTAL_LOOPS = EVENTS.length ? Math.max(...EVENTS.map(e => e.loop)) : 1;
+  Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null});
   $('metaTask').textContent = s.task;
   $('metaSessionId').textContent = s.sessionId;
-  $('chatUserText').textContent = s.userAsk;
-  $('chatAgentText').textContent = s.agentText;
+  $('metaChannel').textContent = s.live ? 'agent / deepseek' : 'agent / trace';
+  $('chatHint').textContent = s.live ? 'SESSION // 单次聊天' : 'SESSION // DEMO TRACE';
   $('feed').innerHTML = '';
   $('timeline').innerHTML = '';
+  updateSend();
   render();
-  start();
+  if (!s.live) start();
 }
-$('sessionSelect').innerHTML = SESSIONS.map((s, i) => `<option value="${i}">${s.label}</option>`).join('');
+$('sessionSelect').innerHTML = SESSIONS.map((s, i) => `<option value="${i}">${esc(s.label)}</option>`).join('');
 $('sessionSelect').addEventListener('change', e => loadSession(+e.target.value));
+$('chatInput').addEventListener('input', updateSend);
+$('chatInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
+});
+$('sendBtn').addEventListener('click', sendChat);
 loadSession(0);
+fetch(API_BASE + '/api/health').then(r => r.json()).then(d => {
+  if (!d.key_configured) $('chatPlaceholder').textContent = '未配置 DEEPSEEK_API_KEY · 请在 .env 中写入后重启服务';
+}).catch(() => {
+  $('chatPlaceholder').textContent = 'Agent 服务未启动 · 运行 python -m uvicorn agent.server:app';
+});
 </script>
 </body>
 </html>
