@@ -96,8 +96,6 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .controls { display: inline-flex; align-items: center; gap: 8px; }
 .live {
   display: inline-flex; align-items: center; gap: 7px;
-  margin-right: 8px; padding-right: 14px;
-  border-right: 1px solid var(--border);
   font: 600 var(--fs-caption) var(--font-mono);
   letter-spacing: .1em; color: var(--text-2);
 }
@@ -109,22 +107,6 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 }
 .live.paused .live-dot { background: var(--text-3); border-color: var(--border-strong); animation: none; }
 @keyframes blink { 0%, 60% { opacity: 1; } 61%, 100% { opacity: .35; } }
-.session-picker {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding-right: 14px; border-right: 1px solid var(--border);
-}
-.session-select {
-  appearance: none; -webkit-appearance: none;
-  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
-  background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23f0a500' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center;
-  color: var(--text); font: 400 var(--fs-caption) var(--font-mono);
-  padding: 6px 28px 6px 10px; min-width: 196px; cursor: pointer;
-  transition: border-color .12s, color .12s, background-color .12s;
-}
-.session-select:hover { border-color: var(--accent); color: var(--accent); }
-.session-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.session-select:active { background-color: var(--subtle); }
-.session-select option { background: var(--surface); color: var(--text); }
 .stat {
   margin-left: auto; display: flex; align-items: center; gap: 0;
   font-family: var(--font-mono); font-variant-numeric: tabular-nums;
@@ -408,9 +390,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   .workspace { grid-template-columns: 1fr; grid-template-rows: 38% minmax(0, 1fr); padding: 12px; gap: 12px; }
   .chat-meta { display: none; }
   .controlbar { padding: 4px 12px 0; gap: 8px; }
-  .live, .session-picker .metric-k { display: none; }
-  .session-picker { padding-right: 8px; }
-  .session-select { min-width: 128px; max-width: 148px; }
+  .live { display: none; }
   .metric { padding: 0 8px; }
   .stat .metric:nth-child(2), .stat .metric:nth-child(3) { display: none; }
   .feed-item { grid-template-columns: 22px 8px 48px 40px 1fr auto; gap: 6px; }
@@ -459,10 +439,6 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   <footer class="controlbar">
     <div class="controls">
       <span class="live" id="liveBadge"><i class="live-dot"></i><span id="liveText">LIVE TRACE</span></span>
-      <div class="session-picker">
-        <span class="metric-k">SESSION</span>
-        <select id="sessionSelect" class="session-select" aria-label="选择要查看的对话"></select>
-      </div>
       <button id="pauseBtn" type="button">暂停</button>
       <button id="replayBtn" type="button">重放</button>
     </div>
@@ -487,292 +463,20 @@ const KIND_CODE = {
   'context': ['CTX', ''], 'llm': ['LLM', 'k-llm'], 'permission': ['AUT', ''],
   'tool': ['TLS', 'k-tool'], 'answer': ['OUT', '']
 };
-const SESSIONS = [
-  {
-    id:'S01', label:'S01 · 职位阶段分析', task:'职位阶段分析', sessionId:'tr_placeholder',
-    userAsk:'各个职位现在卡在哪个阶段？', agentText:'正在梳理各职位的阶段数据…',
-    events:[
-      {loop:1, off:0, dur:120, node:'user', kind:'user', title:'用户提问 · 各个职位现在卡在哪个阶段？', desc:'输入一条自然语言任务，启动 Agent Loop。',
-       in:'各个职位现在卡在哪个阶段？', out:'已入队 1 条 user 消息（13 字符），启动 Agent Loop。'},
-      {loop:1, off:130, dur:260, node:'memory', kind:'memory', title:'长期记忆检索 · 命中 3 条', desc:'检索到「简历检索规范」「职位阶段定义」「上次查询偏好」三条记忆。', ctx:'4.4k',
-       in:{query:'职位 阶段 简历检索', top_k:3},
-       out:'1. 简历检索规范（字段口径与过滤条件）\n2. 职位阶段定义（待筛选 / 面试中 / 待发 offer / 已关闭）\n3. 上次查询偏好（按部门聚合，优先输出 Top 卡点）'},
-      {loop:1, off:400, dur:180, node:'skill', kind:'skill', title:'加载技能 · 简历检索规范', desc:'命中并读取 SKILL.md，注入字段口径与统计步骤。', ctx:'4.4k',
-       in:'skill: resume-rules/SKILL.md',
-       out:'# 简历检索规范\n- 阶段字段：stage_code\n- 统计口径：按职位 ID 去重，排除已关闭\n- 输出：阶段分布 + 平均停留天数'},
-      {loop:1, off:590, dur:140, node:'context', kind:'context', title:'组装上下文 · 4.4k / 24k', desc:'合并用户消息、长期记忆与技能说明，准备首次推理。', ctx:'4.4k',
-       in:{messages:['1 条 user 消息','3 条长期记忆','1 份 SKILL.md']},
-       out:'上下文 4.4k / 24k token；system 提示已注入，准备首次推理。'},
-      {loop:1, off:740, dur:2800, node:'llm', kind:'llm', title:'大模型推理 #1 · 决定先查权限与简历', desc:'看完上下文，决定：先校验权限，再检索简历数据。', ctx:'4.4k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'你是招聘流程分析助手。遵循简历检索规范与职位阶段定义，先校验权限再查数据。'},
-         {role:'user', content:'各个职位现在卡在哪个阶段？'}]},
-       out:{decision:'call_tool', tool:'permission_check', arguments:{scopes:['resume:positions:read','chart:render']}, next:'resume-mcp / positions_query'},
-       span:{model:'qwen/qwen3-35b-a3b', input:5114, output:395, cost:0.00024, file:'agent/llm.py', think:'需要确认当前账号的数据权限，并拉取各职位的阶段分布，再判断是否需要进一步统计。'}},
-      {loop:1, off:3560, dur:320, node:'permission', kind:'permission', title:'权限校验 · 画图表', desc:'校验通过：允许读取职位与简历检索结果。',
-       in:{scopes:['resume:positions:read','chart:render']},
-       out:{allowed:true, granted:['resume:positions:read','chart:render']}},
-      {loop:1, off:3900, dur:1500, node:'tool:resume', kind:'tool', title:'简历检索 · 返回 12 条职位记录', desc:'调用 resume-mcp / positions_query，返回 12 条职位阶段数据。', tool:'resume-mcp / positions_query',
-       in:{tool:'resume-mcp / positions_query', arguments:{group_by:'position', status:'open', fields:['stage','stay_days'], limit:50}},
-       out:{rows:12, sample:[{position:'前端工程师', stage:'面试中', stay_days:9},{position:'后端工程师', stage:'待发offer', stay_days:6},{position:'产品经理', stage:'待筛选', stay_days:12}]}},
-      {loop:1, off:5420, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 5.1k / 24k', desc:'将检索结果追加到上下文，进入第 2 圈推理。', ctx:'5.1k',
-       in:'追加 tool 消息：resume-mcp / positions_query（12 条）',
-       out:'上下文 5.1k / 24k token；新增 1 条 tool 消息，进入第 2 圈推理。'},
-
-      {loop:2, off:5560, dur:2400, node:'llm', kind:'llm', title:'大模型推理 #2 · 决定查询数据库与沙箱', desc:'简历阶段数据不足以定位卡点，需要统计各阶段停留时长。', ctx:'5.1k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'…简历检索规范与职位阶段定义'},
-         {role:'user', content:'各个职位现在卡在哪个阶段？'},
-         {role:'tool', name:'resume-mcp / positions_query', content:'12 条职位阶段记录（见上一步输出）'}]},
-       out:{decision:'call_tool', tool:'db / sql_query', arguments:{table:'positions_stage_snapshot'}, then:'sandbox / python_run'},
-       span:{model:'qwen/qwen3-35b-a3b', input:5128, output:318, cost:0.00021, file:'agent/llm.py', think:'按职位聚合各阶段停留时间，需要数据库查询加一次沙箱脚本计算。'}},
-      {loop:2, off:7980, dur:980, node:'tool:db', kind:'tool', title:'数据库 · 查询职位阶段分布', desc:'查询 positions_stage_snapshot，返回 48 行聚合结果。', tool:'db / sql_query',
-       in:'SELECT position_id, stage_code, AVG(stay_days) AS avg_stay, COUNT(*) AS cnt\nFROM positions_stage_snapshot\nWHERE status = \'open\'\nGROUP BY position_id, stage_code;',
-       out:'48 rows returned\nposition_id | stage_code | avg_stay | cnt\n---\nP-101 | 面试中 | 9.4 | 12\nP-104 | 待发offer | 6.2 | 8'},
-      {loop:2, off:8980, dur:1120, node:'tool:sandbox', kind:'tool', title:'沙箱 · 执行统计脚本', desc:'计算平均停留时长与超期职位，输出 6 条异常。', tool:'sandbox / python_run',
-       in:'import pandas as pd\ndf = pd.DataFrame(rows)\noverdue = df[df.avg_stay > df.threshold_days]\nprint(overdue[["position_id", "stage_code", "avg_stay"]].to_json())',
-       out:'{"overdue_count": 6, "items": [{"position_id":"P-101","stage":"面试中","avg_stay":9.4,"threshold":7},{"position_id":"P-104","stage":"待筛选","avg_stay":12.1,"threshold":7}]}'},
-      {loop:2, off:10120, dur:130, node:'context', kind:'context', title:'工具结果回填上下文 · 6.3k / 24k', desc:'统计结果回填，进入第 3 圈推理。', ctx:'6.3k',
-       in:'追加 2 条 tool 消息：db / sql_query、sandbox / python_run',
-       out:'上下文 6.3k / 24k token；统计结果已回填，进入第 3 圈推理。'},
-
-      {loop:3, off:10270, dur:2100, node:'llm', kind:'llm', title:'大模型推理 #3 · 决定调用 MCP 汇总', desc:'补充 TAPD 需求与缺陷数据，确认卡点对应的阻塞事项。', ctx:'6.3k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'…简历检索规范与职位阶段定义'},
-         {role:'user', content:'各个职位现在卡在哪个阶段？'},
-         {role:'tool', name:'db / sql_query', content:'48 行阶段聚合结果'},
-         {role:'tool', name:'sandbox / python_run', content:'6 条超期职位'}]},
-       out:{decision:'call_tool', tool:'tapd-mcp / stories_get', arguments:{workspace_id:'recruit', with_blockers:true}},
-       span:{model:'qwen/qwen3-35b-a3b', input:6301, output:286, cost:0.00019, file:'agent/llm.py', think:'还需要关联缺陷与需求状态，才能解释每个职位为何卡住。'}},
-      {loop:3, off:12390, dur:1310, node:'tool:mcp', kind:'tool', title:'MCP · TAPD 查询需求与缺陷', desc:'tapd-mcp / stories_get 返回 14 条需求、5 条阻塞缺陷。', tool:'tapd-mcp / stories_get',
-       in:{tool:'tapd-mcp / stories_get', arguments:{workspace_id:'recruit', with_blockers:true, status:'blocked'}},
-       out:{stories:14, blockers:5, sample:[{id:'1120412', title:'面试排期同步异常', owner:'吴琼杰', blocked_days:4}]}},
-      {loop:3, off:13720, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 7.2k / 24k', desc:'缺陷数据回填，进入第 4 圈推理。', ctx:'7.2k',
-       in:'追加 tool 消息：tapd-mcp / stories_get（14 条需求、5 条阻塞缺陷）',
-       out:'上下文 7.2k / 24k token；缺陷数据已回填，进入第 4 圈推理。'},
-
-      {loop:4, off:13860, dur:3100, node:'llm', kind:'llm', active:true, title:'大模型推理 #4 · 整理各职位卡点并准备回答', desc:'看完上下文，决定：直接回答，还是调用工具。', ctx:'7.2k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'…简历检索规范与职位阶段定义'},
-         {role:'user', content:'各个职位现在卡在哪个阶段？'},
-         {role:'tool', name:'resume-mcp / positions_query', content:'12 条职位阶段记录'},
-         {role:'tool', name:'db / sql_query', content:'48 行阶段聚合结果'},
-         {role:'tool', name:'sandbox / python_run', content:'6 条超期职位'},
-         {role:'tool', name:'tapd-mcp / stories_get', content:'14 条需求、5 条阻塞缺陷'}]},
-       out:'正在汇总三类数据源，按职位生成卡点结论…',
-       span:{model:'qwen/qwen3-35b-a3b', input:7204, output:0, cost:0.00000, file:'agent/llm.py', think:'正在汇总三类数据源，按职位生成卡点结论，无需再调用工具。'}}
-    ]
-  },
-  {
-    id:'S02', label:'S02 · 周报阻塞项汇总', task:'需求阻塞周报与通知', sessionId:'tr_weekly_blockers',
-    userAsk:'生成本周需求阻塞项周报，并发给各负责人', agentText:'正在汇总本周 TAPD 阻塞项…',
-    events:[
-      {loop:1, off:0, dur:110, node:'user', kind:'user', title:'用户提问 · 生成本周需求阻塞项周报', desc:'要求汇总阻塞需求，并按负责人分组发送通知。',
-       in:'生成本周需求阻塞项周报，并发给各负责人', out:'已入队 1 条 user 消息（20 字符），启动 Agent Loop。'},
-      {loop:1, off:130, dur:280, node:'memory', kind:'memory', title:'长期记忆检索 · 命中 2 条', desc:'命中「周报输出模板」「团队成员与负责人映射」。', ctx:'3.8k',
-       in:{query:'周报 阻塞项 负责人 通知', top_k:2},
-       out:'1. 周报输出模板：风险摘要 → 分组阻塞清单 → 解除建议\n2. 团队成员与负责人映射：4 位负责人及站内邮箱'},
-      {loop:1, off:430, dur:210, node:'skill', kind:'skill', title:'加载技能 · 周报生成规范', desc:'读取 SKILL.md，注入阻塞分级口径与收件人规则。', ctx:'3.8k',
-       in:'skill: weekly-report/SKILL.md',
-       out:'# 周报生成规范\n- 阻塞分级：≥5 天高风险，2–4 天中风险\n- 收件人规则：按需求负责人分组，仅发本人阻塞项'},
-      {loop:1, off:660, dur:140, node:'context', kind:'context', title:'组装上下文 · 3.8k / 24k', desc:'合并模板、规则与用户请求，准备首次推理。', ctx:'3.8k',
-       in:{messages:['1 条 user 消息','2 条长期记忆','1 份 SKILL.md']},
-       out:'上下文 3.8k / 24k token；模板与分级口径已注入。'},
-      {loop:1, off:820, dur:2600, node:'llm', kind:'llm', title:'大模型推理 #1 · 先拉取本周需求与缺陷', desc:'决定先查 TAPD，再按阻塞天数分级。', ctx:'3.8k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'你是项目周报助手。按分级口径汇总阻塞项并按负责人发送通知。'},
-         {role:'user', content:'生成本周需求阻塞项周报，并发给各负责人'}]},
-       out:{decision:'call_tool', tool:'tapd-mcp / stories_get', arguments:{workspace_id:'devflow', period:'this_week', blocked_only:true}},
-       span:{model:'qwen/qwen3-35b-a3b', input:4820, output:342, cost:0.00022, file:'agent/llm.py', think:'周报需要真实的需求状态与缺陷关联，先获取本周更新的需求列表与阻塞标记。'}},
-      {loop:1, off:3440, dur:300, node:'permission', kind:'permission', title:'权限校验 · 读需求、发邮件', desc:'校验通过：允许读取 TAPD 项目与批量发送站内邮件。',
-       in:{scopes:['tapd:stories:read','mail:send_batch']},
-       out:{allowed:true, granted:['tapd:stories:read','mail:send_batch']}},
-      {loop:1, off:3760, dur:1650, node:'tool:mcp', kind:'tool', title:'MCP · TAPD 查询本周需求与缺陷', desc:'tapd-mcp / stories_get 返回 26 条需求、7 条阻塞项。', tool:'tapd-mcp / stories_get',
-       in:{tool:'tapd-mcp / stories_get', arguments:{workspace_id:'devflow', period:'this_week', with_blockers:true}},
-       out:{stories:26, blockers:7, sample:[{id:'1120911', title:'权限配置页保存失败', owner:'吴琼杰', blocked_days:6}]}},
-      {loop:1, off:5430, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 4.9k / 24k', desc:'需求与缺陷列表回填，进入第 2 圈推理。', ctx:'4.9k',
-       in:'追加 tool 消息：tapd-mcp / stories_get（26 条需求、7 条阻塞项）',
-       out:'上下文 4.9k / 24k token；需求与缺陷列表已回填，进入第 2 圈推理。'},
-
-      {loop:2, off:5570, dur:2300, node:'llm', kind:'llm', title:'大模型推理 #2 · 聚合阻塞项并匹配负责人', desc:'按负责人分组，缺少排期信息时查询数据库。', ctx:'4.9k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'…周报输出模板与分级口径'},
-         {role:'user', content:'生成本周需求阻塞项周报，并发给各负责人'},
-         {role:'tool', name:'tapd-mcp / stories_get', content:'26 条需求、7 条阻塞项'}]},
-       out:{decision:'call_tool', tool:'db / sql_query', arguments:{table:'owner_sprint_map'}, reason:'补充迭代排期与预计解除时间'},
-       span:{model:'qwen/qwen3-35b-a3b', input:5610, output:276, cost:0.00018, file:'agent/llm.py', think:'7 条阻塞项涉及 4 位负责人，需要补充迭代排期与预计解除时间。'}},
-      {loop:2, off:7890, dur:1180, node:'tool:db', kind:'tool', title:'数据库 · 查询负责人与迭代排期', desc:'查询 owner_sprint_map，返回 18 行排期记录。', tool:'db / sql_query',
-       in:'SELECT owner, sprint_id, eta_date, capacity\nFROM owner_sprint_map\nWHERE sprint_status = \'active\';',
-       out:'18 rows returned\nowner | sprint_id | eta_date\n---\n吴琼杰 | S-2026-52 | 2026-12-30\n李* | S-2026-52 | 2027-01-04'},
-      {loop:2, off:9090, dur:130, node:'context', kind:'context', title:'工具结果回填上下文 · 5.6k / 24k', desc:'排期数据回填，进入第 3 圈推理。', ctx:'5.6k',
-       in:'追加 tool 消息：db / sql_query（18 行排期记录）',
-       out:'上下文 5.6k / 24k token；排期数据已回填，进入第 3 圈推理。'},
-
-      {loop:3, off:9240, dur:1950, node:'llm', kind:'llm', title:'大模型推理 #3 · 生成周报正文并准备发送', desc:'按模板生成分组周报，调用邮件工具发送给负责人。', ctx:'5.6k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'…周报输出模板与分级口径'},
-         {role:'user', content:'生成本周需求阻塞项周报，并发给各负责人'},
-         {role:'tool', name:'tapd-mcp / stories_get', content:'26 条需求、7 条阻塞项'},
-         {role:'tool', name:'db / sql_query', content:'18 行负责人与迭代排期'}]},
-       out:{decision:'call_tool', tool:'mail / send_batch', arguments:{recipients:4, subject:'本周需求阻塞项周报（2026-W52）'}, report:'风险摘要：7 条阻塞项中 3 条超 5 天，集中在权限与构建链路…'},
-       span:{model:'qwen/qwen3-35b-a3b', input:6390, output:812, cost:0.00031, file:'agent/llm.py', think:'阻塞项与排期齐全，按模板输出风险摘要与解除建议，随后批量通知。'}},
-      {loop:3, off:11210, dur:1420, node:'tool:mail', kind:'tool', title:'邮件 · 发送周报至 4 位负责人', desc:'mail / send_batch 返回 4 封已投递。', tool:'mail / send_batch',
-       in:{tool:'mail / send_batch', arguments:{recipients:['wuqiongjie@corp','owner2@corp','owner3@corp','owner4@corp'], subject:'本周需求阻塞项周报（2026-W52）'}},
-       out:{delivered:4, failed:0, message_ids:['M-9081','M-9082','M-9083','M-9084']}},
-      {loop:3, off:12650, dur:120, node:'answer', kind:'answer', title:'回答 · 周报已生成并完成通知', desc:'输出阻塞清单摘要与邮件投递结果，会话结束。',
-       in:'模型最终回答（含分组阻塞清单与投递结果）',
-       out:'本周共 7 条阻塞项，已按负责人分组生成周报并向 4 位负责人发送站内邮件，全部投递成功。高风险项 3 条，预计解除日期见各分组明细。'}
-    ]
-  },
-  {
-    id:'S03', label:'S03 · 合同风险条款核对', task:'合作协议条款审查', sessionId:'tr_contract_review',
-    userAsk:'核对这份合作协议里的付款与违约条款风险', agentText:'正在解析条款并比对规则库…',
-    events:[
-      {loop:1, off:0, dur:110, node:'user', kind:'user', title:'用户提问 · 核对合作协议付款与违约条款', desc:'上传合作协议，要求标出高风险条款与修改建议。',
-       in:'核对这份合作协议里的付款与违约条款风险（附件：cooperation_agreement.pdf，14 页）',
-       out:'已入队 1 条 user 消息 + 1 个附件引用，启动 Agent Loop。'},
-      {loop:1, off:130, dur:220, node:'skill', kind:'skill', title:'加载技能 · 合同审查规范', desc:'读取 SKILL.md，注入付款节点与违约金上限口径。', ctx:'5.2k',
-       in:'skill: contract-review/SKILL.md',
-       out:'# 合同审查规范\n- 付款前置条件须可验收、可量化\n- 违约金上限：合同总额 20%\n- 输出格式：条款编号 / 风险等级 / 修改建议'},
-      {loop:1, off:370, dur:240, node:'memory', kind:'memory', title:'长期记忆检索 · 命中 1 条', desc:'命中「历史风险条款清单」，包含 9 条既往驳回样例。', ctx:'5.2k',
-       in:{query:'合作协议 付款 违约金 驳回样例', top_k:1},
-       out:'历史风险条款清单（9 条）：常见单点包括「单方解除不退预付款」「违约金按日 1% 无上限」「验收期默认通过」。'},
-      {loop:1, off:630, dur:120, node:'context', kind:'context', title:'组装上下文 · 5.2k / 24k', desc:'合并审查规范与历史样例，准备首次推理。', ctx:'5.2k',
-       in:{messages:['1 条 user 消息 + 附件引用','1 份 SKILL.md','1 条历史风险条款清单']},
-       out:'上下文 5.2k / 24k token；审查口径与历史样例已注入。'},
-      {loop:1, off:770, dur:3100, node:'llm', kind:'llm', title:'大模型推理 #1 · 先解析文档再做规则比对', desc:'决定先抽取结构化条款，再逐条匹配风控规则。', ctx:'5.2k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'你是法务合同审查助手。按合同审查规范输出条款风险等级与替代措辞。'},
-         {role:'user', content:'核对这份合作协议里的付款与违约条款风险（附件：cooperation_agreement.pdf）'}]},
-       out:{decision:'call_tool', tool:'sandbox / pdf_extract', arguments:{file:'cooperation_agreement.pdf', mode:'clauses'}, reason:'先抽取结构化条款与金额，再逐条匹配风控规则'},
-       span:{model:'qwen/qwen3-35b-a3b', input:6280, output:294, cost:0.00023, file:'agent/llm.py', think:'PDF 原文不适合直接判断，需要先在沙箱抽取条款与金额，再对照付款与违约规则。'}},
-      {loop:1, off:3890, dur:280, node:'permission', kind:'permission', title:'权限校验 · 文档解析与规则库', desc:'校验通过：允许在隔离沙箱解析上传文档。',
-       in:{scopes:['sandbox:pdf_extract','rules:contract:read']},
-       out:{allowed:true, granted:['sandbox:pdf_extract','rules:contract:read']}},
-      {loop:1, off:4190, dur:1860, node:'tool:sandbox', kind:'tool', title:'沙箱 · 解析 PDF 抽取 18 条条款', desc:'sandbox / pdf_extract 输出条款编号、金额与期限。', tool:'sandbox / pdf_extract',
-       in:{tool:'sandbox / pdf_extract', arguments:{file:'cooperation_agreement.pdf', pages:'1-14', mode:'clauses'}},
-       out:{clauses:18, sample:[
-         {no:'第 5.2 条', topic:'付款', text:'验收后 30 日内支付合同总额 60%'},
-         {no:'第 9.1 条', topic:'违约', text:'逾期按日 1% 计违约金，无上限'},
-         {no:'第 9.3 条', topic:'解除', text:'甲方可单方解除且不退还预付款'}]}},
-      {loop:1, off:6070, dur:130, node:'context', kind:'context', title:'工具结果回填上下文 · 6.8k / 24k', desc:'条款结构化结果回填，进入第 2 圈推理。', ctx:'6.8k',
-       in:'追加 tool 消息：sandbox / pdf_extract（18 条结构化条款）',
-       out:'上下文 6.8k / 24k token；条款结构化结果已回填，进入第 2 圈推理。'},
-
-      {loop:2, off:6220, dur:2750, node:'llm', kind:'llm', active:true, title:'大模型推理 #2 · 输出风险等级与修改建议', desc:'逐条比对违约金比例与付款前置条件，生成审查意见。', ctx:'6.8k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'…合同审查规范与违约金上限 20%'},
-         {role:'user', content:'核对这份合作协议里的付款与违约条款风险'},
-         {role:'tool', name:'sandbox / pdf_extract', content:'18 条结构化条款（第 5.2 / 9.1 / 9.3 条等）'}]},
-       out:'正在生成条款风险等级与替代措辞…',
-       span:{model:'qwen/qwen3-35b-a3b', input:7420, output:0, cost:0.00000, file:'agent/llm.py', think:'18 条条款中付款与违约部分共 6 条，正在标注超出上限的比例并拟定替代措辞。'}}
-    ]
-  },
-  {
-    id:'S04', label:'S04 · 线上告警根因定位', task:'接口 502 突增根因分析', sessionId:'tr_alert_rca',
-    userAsk:'定位昨晚接口 502 突增的根因并给出处置建议', agentText:'正在关联监控、日志与发布记录…',
-    events:[
-      {loop:1, off:0, dur:110, node:'user', kind:'user', title:'用户提问 · 定位昨晚接口 502 突增根因', desc:'要求给出根因、影响范围与处置步骤。',
-       in:'定位昨晚接口 502 突增的根因并给出处置建议', out:'已入队 1 条 user 消息（19 字符），启动 Agent Loop。'},
-      {loop:1, off:130, dur:220, node:'memory', kind:'memory', title:'长期记忆检索 · 命中 2 条', desc:'命中「服务拓扑与值班表」「历史故障复盘索引」。', ctx:'2.9k',
-       in:{query:'网关 502 服务拓扑 值班 故障复盘', top_k:2},
-       out:'1. 服务拓扑与值班表：api-gateway → order-service → db-pool\n2. 历史故障复盘索引：2026-09 连接池打满导致 502 的复盘记录'},
-      {loop:1, off:370, dur:130, node:'context', kind:'context', title:'组装上下文 · 2.9k / 24k', desc:'合并拓扑与值班信息，准备首次推理。', ctx:'2.9k',
-       in:{messages:['1 条 user 消息','2 条长期记忆']},
-       out:'上下文 2.9k / 24k token；拓扑与值班信息已注入。'},
-      {loop:1, off:520, dur:2400, node:'llm', kind:'llm', title:'大模型推理 #1 · 先查监控指标与错误日志', desc:'决定按时间窗拉取 502 分布与网关日志。', ctx:'2.9k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'你是线上故障根因分析助手。按指标 → 日志 → 变更的顺序定位问题。'},
-         {role:'user', content:'定位昨晚接口 502 突增的根因并给出处置建议'}]},
-       out:{decision:'call_tool', tool:'db / metrics_query', arguments:{window:'last_night', status_code:502, granularity:'1m'}, then:'gateway-mcp / logs_query'},
-       span:{model:'qwen/qwen3-35b-a3b', input:3910, output:265, cost:0.00017, file:'agent/llm.py', think:'先确认 502 的时间分布与集中接口，再判断是网关、连接池还是上游服务问题。'}},
-      {loop:1, off:2940, dur:260, node:'permission', kind:'permission', title:'权限校验 · 监控与日志读取', desc:'校验通过：允许读取监控指标与网关日志。',
-       in:{scopes:['metrics:read','gateway:logs:read']},
-       out:{allowed:true, granted:['metrics:read','gateway:logs:read']}},
-      {loop:1, off:3220, dur:1320, node:'tool:db', kind:'tool', title:'数据库 · 查询 502 错误码分布', desc:'db / metrics_query 返回按分钟聚合的 96 行指标。', tool:'db / metrics_query',
-       in:{tool:'db / metrics_query', arguments:{metric:'http_5xx', status_code:502, window:'20:00-04:00', granularity:'1m'}},
-       out:{rows:96, peak:{time:'21:16', count:184, endpoint:'/api/v1/orders'}, baseline:2}},
-      {loop:1, off:4560, dur:980, node:'tool:mcp', kind:'tool', title:'MCP · 拉取网关访问日志', desc:'gateway-mcp / logs_query 返回 320 条异常样本。', tool:'gateway-mcp / logs_query',
-       in:{tool:'gateway-mcp / logs_query', arguments:{status_code:502, limit:320, fields:['instance','upstream','error']}},
-       out:{samples:320, top_error:'upstream connect timeout', affected_instances:['order-svc-03','order-svc-07']}},
-      {loop:1, off:5560, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 4.7k / 24k', desc:'指标与日志回填，进入第 2 圈推理。', ctx:'4.7k',
-       in:'追加 2 条 tool 消息：db / metrics_query、gateway-mcp / logs_query',
-       out:'上下文 4.7k / 24k token；指标与异常日志已回填，进入第 2 圈推理。'},
-
-      {loop:2, off:5700, dur:2650, node:'llm', kind:'llm', title:'大模型推理 #2 · 怀疑连接池耗尽，需脚本聚合', desc:'用沙箱脚本按实例统计失败率与连接等待时长。', ctx:'4.7k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'…线上故障根因分析流程'},
-         {role:'user', content:'定位昨晚接口 502 突增的根因并给出处置建议'},
-         {role:'tool', name:'db / metrics_query', content:'96 行 502 指标，峰值 21:16 / 184 次'},
-         {role:'tool', name:'gateway-mcp / logs_query', content:'320 条异常样本，upstream connect timeout'}]},
-       out:{decision:'call_tool', tool:'sandbox / python_run', arguments:{script:'aggregate_by_instance.py', window:'full'}},
-       span:{model:'qwen/qwen3-35b-a3b', input:5480, output:301, cost:0.00020, file:'agent/llm.py', think:'日志中大量 upstream connect timeout，需要聚合单实例连接数确认是否连接池打满。'}},
-      {loop:2, off:8370, dur:760, node:'tool:sandbox', kind:'tool', error:true, title:'沙箱 · 统计脚本执行超时', desc:'sandbox / python_run 在 760ms 后超时，需缩小时间窗重试。', tool:'sandbox / python_run', errorDesc:'TimeoutError: 采样窗口过大，执行超过 500ms 上限',
-       in:{tool:'sandbox / python_run', arguments:{script:'aggregate_by_instance.py', window:'20:00-04:00', timeout_ms:500}},
-       out:'TimeoutError: 采样窗口过大，执行超过 500ms 上限；无输出，需按 10 分钟窗口分片重试。'},
-      {loop:2, off:9150, dur:1240, node:'tool:sandbox', kind:'tool', title:'沙箱 · 缩小时间窗后重试成功', desc:'按 10 分钟窗口分片统计，定位到 2 个实例连接数打满。', tool:'sandbox / python_run',
-       in:{tool:'sandbox / python_run', arguments:{script:'aggregate_by_instance.py', window:'10m_slices', timeout_ms:500}},
-       out:{'order-svc-03':{fail_rate:0.31, active_conns:40, wait_ms:920}, 'order-svc-07':{fail_rate:0.28, active_conns:40, wait_ms:870}}},
-      {loop:2, off:10410, dur:130, node:'context', kind:'context', title:'工具结果回填上下文 · 5.4k / 24k', desc:'分片统计结果回填，进入第 3 圈推理。', ctx:'5.4k',
-       in:'追加 tool 消息：sandbox / python_run（重试成功，2 个实例连接打满）',
-       out:'上下文 5.4k / 24k token；分片统计结果已回填，进入第 3 圈推理。'},
-
-      {loop:3, off:10560, dur:2300, node:'llm', kind:'llm', title:'大模型推理 #3 · 关联昨晚发布记录', desc:'查询当晚变更，确认连接池参数是否被修改。', ctx:'5.4k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'…线上故障根因分析流程'},
-         {role:'user', content:'定位昨晚接口 502 突增的根因并给出处置建议'},
-         {role:'tool', name:'sandbox / python_run', content:'2 个实例 active_conns=40，连接等待 870–920ms'}]},
-       out:{decision:'call_tool', tool:'tapd-mcp / releases_get', arguments:{date:'last_night', service:'order-service'}},
-       span:{model:'qwen/qwen3-35b-a3b', input:6120, output:248, cost:0.00019, file:'agent/llm.py', think:'连接数打满通常伴随配置变更或流量突增，需关联 TAPD 发布记录核实。'}},
-      {loop:3, off:12880, dur:1120, node:'tool:mcp', kind:'tool', title:'MCP · TAPD 查询最近发布与变更', desc:'tapd-mcp / releases_get 返回 3 条变更，含连接池上限下调。', tool:'tapd-mcp / releases_get',
-       in:{tool:'tapd-mcp / releases_get', arguments:{date:'last_night', service:'order-service'}},
-       out:{releases:3, key_change:{time:'21:14', version:'v2.8.3', diff:'db.pool.max_active: 120 → 40', operator:'发布流水线'}}},
-      {loop:3, off:14020, dur:120, node:'context', kind:'context', title:'工具结果回填上下文 · 6.1k / 24k', desc:'发布记录回填，进入第 4 圈推理。', ctx:'6.1k',
-       in:'追加 tool 消息：tapd-mcp / releases_get（3 条变更，含连接池上限下调）',
-       out:'上下文 6.1k / 24k token；发布记录已回填，进入第 4 圈推理。'},
-
-      {loop:4, off:14160, dur:2500, node:'llm', kind:'llm', title:'大模型推理 #4 · 汇总根因并拟定回滚建议', desc:'确认根因为连接池上限下调，准备通知值班群。', ctx:'6.1k',
-       in:{model:'qwen/qwen3-35b-a3b', messages:[
-         {role:'system', content:'…线上故障根因分析流程'},
-         {role:'user', content:'定位昨晚接口 502 突增的根因并给出处置建议'},
-         {role:'tool', name:'sandbox / python_run', content:'2 个实例 active_conns=40'},
-         {role:'tool', name:'tapd-mcp / releases_get', content:'21:14 v2.8.3 将 db.pool.max_active 由 120 下调至 40'}]},
-       out:{decision:'call_tool', tool:'mail / send_alert', summary:'根因：21:14 发布将连接池上限由 120 下调至 40，与 502 起始时间吻合；建议立即回滚 v2.8.3 并按峰值流量重设连接池。'},
-       span:{model:'qwen/qwen3-35b-a3b', input:6890, output:640, cost:0.00028, file:'agent/llm.py', think:'21:14 的发布将连接池上限由 120 下调至 40，与 502 起始时间吻合，建议回滚并扩容。'}},
-      {loop:4, off:16680, dur:1180, node:'tool:mail', kind:'tool', title:'邮件 · 通知值班群与负责人', desc:'mail / send_alert 已投递根因报告与回滚步骤。', tool:'mail / send_alert',
-       in:{tool:'mail / send_alert', arguments:{channel:'oncall', subject:'502 突增根因与回滚建议', include_rollback_steps:true}},
-       out:{delivered:true, channel:'oncall', steps:['回滚 order-service 至 v2.8.2','将 db.pool.max_active 恢复为 120','观察 15 分钟 502 指标']}},
-      {loop:4, off:17880, dur:120, node:'answer', kind:'answer', title:'回答 · 已输出根因报告与处置步骤', desc:'给出时间线、根因与回滚建议，会话结束。',
-       in:'模型最终回答（时间线 + 根因 + 回滚步骤）',
-       out:'根因为 21:14 发布的 v2.8.3 将 order-service 连接池上限由 120 下调至 40，导致 2 个实例连接打满并出现 502 突增。已通知值班群，建议回滚并恢复连接池配置。'}
-    ]
-  }
-];
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8000';
 const LIVE_SESSION = {
-  id: 'LIVE', label: 'LIVE · 天气工具调用', task: '天气工具调用（DeepSeek）', sessionId: 'live_tool_call',
-  userAsk: '', agentText: '', events: [], live: true
+  id: 'LIVE', label: 'LIVE · 天气工具调用', task: '天气工具调用（DeepSeek）',
+  sessionId: 'live_tool_call', events: []
 };
-SESSIONS.unshift(LIVE_SESSION);
-// demo 事件中的 in/out 简写统一归一为 payload.input / payload.output
-SESSIONS.forEach(s => (s.events || []).forEach(ev => {
-  if (ev.payload) return;
-  const p = {};
-  if (ev.in !== undefined) p.input = ev.in;
-  if (ev.out !== undefined) p.output = ev.out;
-  if (Object.keys(p).length) ev.payload = p;
-  delete ev.in;
-  delete ev.out;
-}));
 
 let EVENTS = [];
 let MAX_OFF = 0;
 let TOTAL_LOOPS = 0;
 
 const state = {
-  idx: 0, sessionIdx: 0, playing: true, filterNode: null, selectedEvent: null,
+  idx: 0, playing: true, filterNode: null, selectedEvent: null,
   calls: 0, tokensIn: 0, tokensOut: 0, cost: 0, ioExpanded: {}, lastDetailPaint: 0,
-  live: true, busy: false, liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '', controller: null
+  busy: false, liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '', controller: null
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -809,45 +513,33 @@ function renderTop() {
 
 function renderChat() {
   const box = $('chatBody');
-  const s = SESSIONS[state.sessionIdx];
   const skeleton = '<div class="skeleton"><i class="sk-line w1"></i><i class="sk-line w2"></i><i class="sk-line w3"></i></div>';
-  if (s.live) {
-    const busy = state.busy;
-    const lastEv = EVENTS[state.idx - 1];
-    const toolBusy = busy && lastEv && lastEv.kind === 'tool';
-    const statusText = state.liveError
-      ? '调用失败 · 右侧查看错误事件'
-      : (busy
-        ? (toolBusy ? '调用天气工具中 · 右侧查看执行流水'
-          : (state.liveReasoning ? '生成中 · 思维链输出中…' : '生成中 · 右侧查看执行流水'))
-        : '已生成回答 · 右侧查看执行流水');
-    let html = state.liveAsk
-      ? `<div class="msg user"><div class="msg-role">&gt; 用户</div><div class="bubble">${esc(state.liveAsk)}</div></div>`
-      : '<div class="empty">等待提问 · 试试「北京今天天气怎么样？」</div>';
-    if (state.liveAnswer) {
-      html += `<div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">
-        <div class="answer-text" id="liveAnswerText">${esc(state.liveAnswer)}</div>
-        <div class="chat-status ${busy ? '' : 'done'}"><span class="dot"></span><span>${esc(statusText)}</span></div>
-      </div></div>`;
-    } else if (busy) {
-      html += `<div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">${skeleton}
-        <div class="chat-status"><span class="dot"></span><span>${esc(statusText)}</span></div></div></div>`;
-    }
-    if (state.liveError) {
-      html += `<div class="msg agent"><div class="msg-role">ERROR</div><div class="bubble"><div class="chat-error">${esc(state.liveError)}</div></div></div>`;
-    }
-    html += '<div class="chat-divider">// 工具调用模式 · 可查询城市天气 · 无历史上下文 · 不保留会话状态</div>';
-    box.innerHTML = html;
-  } else {
-    const finished = state.idx >= EVENTS.length;
-    const answered = finished && EVENTS.length > 0 && !EVENTS[EVENTS.length - 1].active;
-    box.innerHTML = `<div class="msg user"><div class="msg-role">&gt; 用户</div><div class="bubble">${esc(s.userAsk)}</div></div>
-      <div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">
-        <div>${esc(s.agentText)}</div>${skeleton}
-        <div class="chat-status ${answered ? 'done' : ''}"><span class="dot"></span><span>${answered ? '已生成回答 · 右侧查看完整执行流水' : '思考中 · 右侧查看执行流水'}</span></div>
-      </div></div>
-      <div class="chat-divider">// 演示会话 · 输入消息可切换至真实工具调用</div>`;
+  const busy = state.busy;
+  const lastEv = EVENTS[state.idx - 1];
+  const toolBusy = busy && lastEv && lastEv.kind === 'tool';
+  const statusText = state.liveError
+    ? '调用失败 · 右侧查看错误事件'
+    : (busy
+      ? (toolBusy ? '调用天气工具中 · 右侧查看执行流水'
+        : (state.liveReasoning ? '生成中 · 思维链输出中…' : '生成中 · 右侧查看执行流水'))
+      : '已生成回答 · 右侧查看执行流水');
+  let html = state.liveAsk
+    ? `<div class="msg user"><div class="msg-role">&gt; 用户</div><div class="bubble">${esc(state.liveAsk)}</div></div>`
+    : '<div class="empty">等待提问 · 试试「北京今天天气怎么样？」</div>';
+  if (state.liveAnswer) {
+    html += `<div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">
+      <div class="answer-text" id="liveAnswerText">${esc(state.liveAnswer)}</div>
+      <div class="chat-status ${busy ? '' : 'done'}"><span class="dot"></span><span>${esc(statusText)}</span></div>
+    </div></div>`;
+  } else if (busy) {
+    html += `<div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">${skeleton}
+      <div class="chat-status"><span class="dot"></span><span>${esc(statusText)}</span></div></div></div>`;
   }
+  if (state.liveError) {
+    html += `<div class="msg agent"><div class="msg-role">ERROR</div><div class="bubble"><div class="chat-error">${esc(state.liveError)}</div></div></div>`;
+  }
+  html += '<div class="chat-divider">// 工具调用模式 · 可查询城市天气 · 无历史上下文 · 不保留会话状态</div>';
+  box.innerHTML = html;
   if (box.scrollHeight) box.scrollTop = box.scrollHeight;
 }
 
@@ -855,9 +547,8 @@ function updateSend() {
   const input = $('chatInput');
   const canSend = !state.busy && input.value.trim().length > 0;
   $('sendBtn').disabled = !canSend;
-  const liveBusy = state.busy && state.sessionIdx === 0;
-  $('pauseBtn').disabled = liveBusy;
-  $('replayBtn').disabled = liveBusy;
+  $('pauseBtn').disabled = state.busy;
+  $('replayBtn').disabled = state.busy;
   $('chatPlaceholder').textContent = state.busy
     ? '正在调用 DeepSeek…'
     : (canSend ? 'Enter 发送 · Shift+Enter 换行' : '输入内容后按 Enter 或点击发送');
@@ -1033,10 +724,8 @@ $('replayBtn').addEventListener('click', replay);
 $('filterChip').addEventListener('click', () => { state.filterNode = null; render(); });
 
 function upsertLiveEvent(seq, ev) {
-  if (state.sessionIdx !== 0) return;
   const i = seq - 1;
   EVENTS[i] = ev;
-  LIVE_SESSION.events = EVENTS;
   MAX_OFF = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.off + e.dur));
   TOTAL_LOOPS = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.loop));
   if (ev.active && ev.kind === 'llm') state.liveReasoning = '';
@@ -1054,15 +743,15 @@ function upsertLiveEvent(seq, ev) {
 async function sendChat() {
   const text = $('chatInput').value.trim();
   if (!text || state.busy) return;
-  loadSession(0);
-  LIVE_SESSION.events = [];
+  stopTimer();
+  EVENTS = [];
+  LIVE_SESSION.events = EVENTS;
   LIVE_SESSION.sessionId = 'live_' + Date.now().toString(36);
-  EVENTS = LIVE_SESSION.events;
   MAX_OFF = 1;
   TOTAL_LOOPS = 1;
   Object.assign(state, {
     idx: 0, playing: true, filterNode: null, selectedEvent: null, ioExpanded: {},
-    live: true, busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '',
+    busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '',
     controller: new AbortController()
   });
   $('metaTask').textContent = '天气工具调用（DeepSeek）';
@@ -1163,44 +852,25 @@ async function sendChat() {
   }
 }
 
-function loadSession(i) {
-  if (state.controller) { state.controller.abort(); state.controller = null; state.busy = false; }
+function initLive() {
   stopTimer();
-  const s = SESSIONS[i];
-  state.sessionIdx = i;
-  state.live = !!s.live;
-  $('sessionSelect').value = String(i);
-  EVENTS = s.events;
-  MAX_OFF = EVENTS.length ? Math.max(...EVENTS.map(e => e.off + e.dur)) : 1;
-  TOTAL_LOOPS = EVENTS.length ? Math.max(...EVENTS.map(e => e.loop)) : 1;
+  EVENTS = LIVE_SESSION.events;
+  MAX_OFF = 1;
+  TOTAL_LOOPS = 1;
   Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null, ioExpanded:{}});
-  $('metaTask').textContent = s.task;
-  $('metaSessionId').textContent = s.sessionId;
-  $('metaChannel').textContent = s.live ? 'agent / deepseek + tools' : 'agent / trace';
-  $('chatHint').textContent = s.live ? 'SESSION // 工具调用' : 'SESSION // DEMO TRACE';
-  $('feed').innerHTML = '';
-  $('timeline').innerHTML = '';
+  $('metaTask').textContent = LIVE_SESSION.task;
+  $('metaSessionId').textContent = LIVE_SESSION.sessionId;
+  $('metaChannel').textContent = 'agent / deepseek + tools';
+  $('chatHint').textContent = 'SESSION // 工具调用';
   updateSend();
   render();
-  if (!s.live) start();
 }
-$('sessionSelect').innerHTML = SESSIONS.map((s, i) => `<option value="${i}">${esc(s.label)}</option>`).join('');
-$('sessionSelect').addEventListener('change', e => loadSession(+e.target.value));
 $('chatInput').addEventListener('input', updateSend);
 $('chatInput').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
 });
 $('sendBtn').addEventListener('click', sendChat);
-const hash = location.hash.slice(1).toUpperCase();
-const hashSpan = hash.match(/^(S\d\d)-(\d+)$/);
-const initialSession = SESSIONS.findIndex(s => s.id === (hashSpan ? hashSpan[1] : hash));
-loadSession(initialSession >= 0 ? initialSession : 0);
-if (hashSpan && EVENTS.length) {
-  stopTimer();
-  const n = Math.min(Math.max(+hashSpan[2], 1), EVENTS.length);
-  state.playing = false;
-  applyEvent(EVENTS[n - 1], n - 1);
-}
+initLive();
 fetch(API_BASE + '/api/health').then(r => r.json()).then(d => {
   if (!d.key_configured) $('chatPlaceholder').textContent = '未配置 DEEPSEEK_API_KEY · 请在 .env 中写入后重新发送';
 }).catch(() => {

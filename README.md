@@ -1,10 +1,10 @@
 # DevFlowVisualization
 
-Agent 执行流程可视化站点 + Python 单次聊天 Agent。左侧会话终端输入一条消息，右侧以统一 Span/Event 模型实时展示执行流水、时间线与 Span 详情；同时内置 4 条 demo 会话用于离线预览。
+Agent 执行流程可视化站点 + Python 单次对话 Agent。左侧会话终端输入一条消息，右侧以统一 Span/Event 模型实时展示真实执行流水、时间线与 Span 详情。
 
 当前真实 Agent 为**单次对话 + 天气工具调用**：只发送当前一条 user 消息，无历史上下文、无记忆；模型可通过 OpenAI 函数调用协议调用 `get_weather` 获取指定城市的天气实况与未来 3 天预报，再基于工具结果生成回答，并通过 SSE 流式返回执行轨迹、回答与真实 token 用量。
 
-Span 详情检查器除模型、token、费用、耗时外，还展示每个事件的 **INPUT / OUTPUT 载荷**（可展开、复制）：LLM 节点列出实际发给 DeepSeek 的请求体（model、messages、tools、thinking、stream）与决策/回答文本，工具/上下文/记忆等节点列出对应入参与返回内容；流式回答过程中 OUTPUT 随增量实时刷新。内置 demo 同样具备完整载荷，可通过 `#S01` 直达会话、`#S01-5` 直达指定 Span。
+Span 详情检查器除模型、token、费用、耗时外，还展示每个事件的 **INPUT / OUTPUT 载荷**（可展开、复制）：LLM 节点列出实际发给 DeepSeek 的请求体（model、messages、tools、thinking、stream）与决策/回答文本，工具/上下文等节点列出对应入参与返回内容；流式回答过程中 OUTPUT 随增量实时刷新。
 
 ## 环境要求
 
@@ -26,9 +26,9 @@ cp .env.example .env
 python -m uvicorn agent.server:app --reload
 ```
 
-启动后浏览器访问 **http://127.0.0.1:8000**，在左侧输入框输入问题并按 Enter（Shift+Enter 换行）即可，例如「北京今天天气怎么样？」。底部选择器可切换回 4 条 demo 会话，或重放刚完成的真实执行链路。
+启动后浏览器访问 **http://127.0.0.1:8000**，在左侧输入框输入问题并按 Enter（Shift+Enter 换行）即可，例如「北京今天天气怎么样？」。底部控制条支持暂停/继续与重放刚完成的真实执行链路。
 
-不启动服务也可以直接双击打开 `index.html` 查看 demo；此时前端会尝试访问 `http://127.0.0.1:8000` 获取真实对话能力。
+服务启动为前置条件：前端通过 `POST /api/chat/stream` 与真实 Agent 通信，未启动时输入框会给出提示。
 
 ## 天气查询工具
 
