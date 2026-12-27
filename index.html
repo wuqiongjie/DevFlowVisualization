@@ -124,7 +124,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   order: 1;
   flex: 1; min-height: 0;
   width: 100%; max-width: 1440px; margin: 0 auto;
-  display: grid; grid-template-columns: 320px minmax(0, 1fr);
+  display: grid; grid-template-columns: 360px minmax(0, 1fr);
   gap: 16px; padding: 16px 20px;
 }
 .flow-col { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 16px; min-width: 0; min-height: 0; }
@@ -199,37 +199,167 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .chat-meta-row { display: flex; justify-content: space-between; gap: 8px; line-height: 1.8; border-bottom: 1px dashed var(--border); }
 .chat-meta-row:last-child { border-bottom: none; }
 .chat-meta-row span:last-child { color: var(--text-2); font-family: var(--font-mono); }
-.chat-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px; display: flex; flex-direction: column; gap: 18px; }
+.chat-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 14px; }
 .msg { max-width: 94%; }
-.msg.user { align-self: flex-end; }
-.msg.agent { align-self: flex-start; }
+.msg.user { align-self: flex-end; width: 92%; }
+.msg.agent { align-self: stretch; width: 100%; max-width: 100%; }
 .msg-role {
+  display: flex; align-items: center; gap: 6px;
   font: 700 var(--fs-tag) var(--font-mono); letter-spacing: .12em;
-  color: var(--text-3); margin-bottom: 4px;
+  color: var(--text-3); margin-bottom: 5px;
 }
-.msg.user .msg-role { text-align: right; }
-.bubble { padding: 8px 11px; border-radius: var(--r-sm); font-size: var(--fs-body); line-height: 1.6; }
+.msg.user .msg-role { justify-content: flex-end; }
+.msg-role i { display: inline-block; width: 6px; height: 6px; background: var(--accent); }
+.bubble { padding: 9px 11px; border-radius: var(--r-sm); font-size: var(--fs-body); line-height: 1.65; }
 .msg.user .bubble {
-  background: var(--subtle); color: var(--text);
+  background: #17191b; color: var(--text);
   border: 1px solid var(--border-strong); border-left: 3px solid var(--accent);
+  box-shadow: inset 0 1px 4px rgba(0,0,0,.5); white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--font-mono); font-size: 12px;
 }
-.msg.agent .bubble { background: transparent; padding: 0; color: var(--text-2); }
-.skeleton { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
-.sk-line { height: 7px; border-radius: var(--r-sm); background: linear-gradient(90deg, var(--surface-2), var(--subtle), var(--surface-2)); }
+
+/* Agent 作业回执卡片：左侧状态色条 + 顶部工业斜纹带 + 铭牌头 + 阶段机 */
+.acard {
+  --st-color: var(--accent); --st-soft: var(--accent-soft);
+  position: relative; background: linear-gradient(180deg, #23272a 0, #1c1f21 100%);
+  border: 1px solid var(--border-strong); border-left: 3px solid var(--st-color);
+  border-radius: var(--r-sm); overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 3px 10px rgba(0,0,0,.28);
+}
+.acard.tone-steel { --st-color: var(--steel); --st-soft: var(--steel-soft); }
+.acard.tone-accent { --st-color: var(--accent); --st-soft: var(--accent-soft); }
+.acard.tone-success { --st-color: var(--success); --st-soft: var(--success-soft); }
+.acard.tone-danger { --st-color: var(--danger); --st-soft: var(--danger-soft); }
+.ac-hazard {
+  height: 4px; opacity: .9;
+  background: repeating-linear-gradient(45deg, var(--st-color) 0 6px, #151719 6px 12px);
+}
+.acard.is-busy .ac-hazard { animation: belt 1.1s steps(8) infinite; }
+@keyframes belt { from { background-position: 0 0; } to { background-position: 34px 0; } }
+.ac-head {
+  display: flex; align-items: center; gap: 7px; padding: 8px 10px;
+  background: rgba(0,0,0,.2); border-bottom: 1px solid var(--border);
+}
+.ac-led {
+  flex: 0 0 auto; width: 9px; height: 9px; background: var(--st-color);
+  border: 1px solid rgba(0,0,0,.55); box-shadow: inset 0 1px 0 rgba(255,255,255,.3);
+}
+.ac-led.led-slow { animation: blink 1.5s steps(1, end) infinite; }
+.ac-led.led-fast { animation: blink .65s steps(1, end) infinite; }
+.ac-badge {
+  padding: 1px 6px; background: var(--st-color); color: #16181a;
+  font: 700 var(--fs-tag)/1.6 var(--font-mono); letter-spacing: .08em; white-space: nowrap;
+}
+.ac-title { font-size: 12px; font-weight: 700; color: var(--text); letter-spacing: .03em; white-space: nowrap; }
+.ac-time { margin-left: auto; font: 10px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ac-body { padding: 8px 10px 10px; }
+.ac-sub {
+  font: 400 11px/1.6 var(--font-mono); color: var(--text-2);
+  overflow-wrap: anywhere; min-height: 17px;
+}
+.ac-sub b { color: var(--st-color); font-weight: 700; }
+.ac-dots i { font-style: normal; animation: dotFade 1.2s steps(1) infinite; }
+.ac-dots i:nth-child(2) { animation-delay: .4s; } .ac-dots i:nth-child(3) { animation-delay: .8s; }
+@keyframes dotFade { 0%, 60% { opacity: 1; } 61%, 100% { opacity: .2; } }
+.ac-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.ac-tag {
+  padding: 1px 6px; border: 1px solid var(--border); background: var(--canvas);
+  font: 10px/1.6 var(--font-mono); color: var(--text-3);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ac-tag b { color: var(--text-2); font-weight: 600; }
+.ac-tag.hl { border-color: var(--st-color); background: var(--st-soft); color: var(--st-color); font-weight: 700; }
+.ac-stages { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; }
+.stg { padding-top: 4px; border-top: 3px solid var(--subtle); font: 9px/1.4 var(--font-mono); color: var(--text-3); white-space: nowrap; }
+.stg.done { border-top-color: var(--success); color: var(--text-2); }
+.stg.cur { border-top-color: var(--st-color); color: var(--st-color); font-weight: 700; animation: blink 1s steps(1) infinite; }
+
+.ac-steps { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 6px; }
+.ac-steps-h { display: flex; justify-content: space-between; font: 9px var(--font-mono); letter-spacing: .1em; color: var(--text-3); margin-bottom: 4px; }
+.st-row {
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px; align-items: center;
+  padding: 3px 5px; border-left: 2px solid transparent; cursor: pointer; font-size: 11px;
+}
+.st-row:hover { background: var(--surface-2); border-left-color: var(--border-strong); }
+.st-row.selected { background: var(--accent-soft); border-left-color: var(--accent); }
+.st-code { font: 700 9px/1.6 var(--font-mono); text-align: center; border: 1px solid var(--border-strong); color: var(--text-3); }
+.st-code.c-mcp { color: var(--steel); border-color: var(--steel); background: var(--steel-soft); }
+.st-code.c-llm { color: #16181a; border-color: var(--accent); background: var(--accent); }
+.st-code.c-tls { color: var(--accent); border-color: var(--accent-mid); background: var(--accent-soft); }
+.st-code.c-out { color: var(--success); border-color: var(--success); background: var(--success-soft); }
+.st-name { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-dur { font: 10px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.st-dur.run { color: var(--st-color); font-weight: 700; animation: blink .8s steps(1) infinite; }
+.ac-steps-more { font: 9px var(--font-mono); color: var(--text-3); padding: 2px 5px 0; }
+
+.ac-think {
+  margin-top: 8px; border: 1px solid var(--border); border-left: 3px solid var(--steel);
+  background: var(--canvas);
+}
+.ac-think-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px;
+  border: 0; background: transparent; box-shadow: none; color: var(--steel);
+  font: 700 10px var(--font-mono); letter-spacing: .06em; text-align: left; justify-content: flex-start;
+}
+.ac-think-head:hover { background: var(--steel-soft); border: 0; color: var(--steel); }
+.ac-think-head .cnt { margin-left: auto; color: var(--text-3); font-weight: 400; }
+.ac-think-body {
+  max-height: 108px; overflow-y: auto; padding: 6px 8px; border-top: 1px dashed var(--border);
+  font: 11px/1.65 var(--font-mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ac-think-body.collapsed { display: none; }
+
+.ac-answer { color: var(--text); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.ac-pad { padding: 10px 11px 11px; }
+.ac-foot {
+  display: flex; flex-wrap: wrap; gap: 3px 10px; padding: 6px 10px;
+  background: rgba(0,0,0,.22); border-top: 1px solid var(--border);
+  font: 10px/1.5 var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+.ac-foot b { color: var(--text-2); font-weight: 600; }
+.ac-foot .cost b { color: var(--accent); }
+
+.skeleton { display: flex; flex-direction: column; gap: 7px; margin-top: 10px; }
+.sk-line { height: 7px; background: linear-gradient(90deg, var(--surface-2) 25%, var(--subtle) 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: skMove 1.4s linear infinite; }
+@keyframes skMove { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .sk-line.w1 { width: 82%; } .sk-line.w2 { width: 96%; } .sk-line.w3 { width: 54%; }
-.chat-status {
-  margin-top: 10px; font-size: var(--fs-caption); font-family: var(--font-mono);
-  color: var(--accent); display: flex; align-items: center; gap: 7px;
+
+.type-cursor { display: inline-block; margin-left: 2px; color: var(--accent); font-weight: 700; animation: blink .8s steps(1) infinite; }
+.md-p { margin: 0 0 6px; } .md-p:last-child { margin-bottom: 0; }
+.md-h { margin: 8px 0 5px; font-weight: 700; color: var(--text); line-height: 1.45; padding-left: 7px; border-left: 3px solid var(--accent); }
+.md-h.h1 { font-size: 14px; } .md-h.h2, .md-h.h3, .md-h.h4 { font-size: 13px; }
+.md-ul, .md-ol { margin: 4px 0 8px; padding-left: 18px; } .md-ul li, .md-ol li { margin-bottom: 3px; }
+.md-ul li::marker { color: var(--accent); } .md-ol li::marker { color: var(--accent); font-family: var(--font-mono); font-size: 11px; }
+.ac-answer strong { color: #fff; font-weight: 700; }
+.md-code { padding: 1px 4px; background: #141618; border: 1px solid var(--border); color: var(--steel); font: 11px var(--font-mono); }
+.md-pre-wrap { margin: 8px 0; border: 1px solid var(--border); background: #141618; }
+.md-pre-h { padding: 2px 8px; background: var(--surface-2); border-bottom: 1px solid var(--border); font: 9px/1.6 var(--font-mono); letter-spacing: .1em; color: var(--text-3); text-transform: uppercase; }
+.md-pre { margin: 0; padding: 8px 9px; overflow-x: auto; font: 11px/1.6 var(--font-mono); color: var(--text-2); white-space: pre; }
+.md-tbl { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 11px; }
+.md-tbl th, .md-tbl td { border: 1px solid var(--border-strong); padding: 4px 6px; text-align: left; vertical-align: top; }
+.md-tbl th { background: var(--surface-2); color: var(--text); font-weight: 600; }
+.ac-answer a { color: var(--steel); text-decoration: underline; }
+
+.standby { border: 1px dashed var(--border-strong); background: rgba(37,41,44,.55); padding: 12px 11px; }
+.standby-h { display: flex; align-items: center; gap: 7px; font: 700 11px var(--font-mono); letter-spacing: .1em; color: var(--steel); margin-bottom: 6px; }
+.standby-h i { width: 8px; height: 8px; background: var(--steel); animation: blink 2.4s steps(1) infinite; }
+.standby-p { font-size: 12px; color: var(--text-2); line-height: 1.65; margin-bottom: 10px; }
+.standby-label { font: 9px var(--font-mono); letter-spacing: .12em; color: var(--text-3); margin-bottom: 6px; }
+.sug-btn {
+  display: flex; align-items: center; gap: 7px; width: 100%; text-align: left;
+  margin-bottom: 6px; padding: 6px 8px; font-family: var(--font-sans); font-size: 11px;
+  letter-spacing: 0; color: var(--text-2); background: var(--surface);
 }
-.chat-status .dot {
-  width: 7px; height: 7px; background: var(--accent); border: 1px solid #6d4a00;
-  animation: blink 1.6s steps(1, end) infinite;
-}
-.chat-status.done { color: var(--success); }
-.chat-status.done .dot { background: var(--success); border-color: #3f5c30; animation: none; }
+.sug-btn:last-child { margin-bottom: 0; }
+.sug-btn:hover { color: var(--text); background: var(--accent-soft); border-color: var(--accent); }
+.sug-tag { flex: 0 0 auto; padding: 1px 5px; font: 700 9px/1.5 var(--font-mono); }
+.sug-tag.t-mcp { background: var(--steel-soft); color: var(--steel); border: 1px solid var(--steel); }
+.sug-tag.t-tool { background: var(--accent); color: #16181a; }
+.sug-arrow { margin-left: auto; font-family: var(--font-mono); color: var(--text-3); }
+
 .chat-divider {
-  border-top: 1px solid var(--border); padding-top: 10px;
-  font-size: var(--fs-caption); color: var(--text-3); font-family: var(--font-mono);
+  margin-top: 2px; border-top: 1px solid var(--border); padding-top: 9px;
+  font-size: 10px; color: var(--text-3); font-family: var(--font-mono); line-height: 1.6;
 }
 .chat-input { flex: 0 0 auto; padding: 10px 12px; border-top: 1px solid var(--border-strong); background: var(--surface-2); }
 .chat-input-box {
@@ -279,6 +409,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 }
 .feed-kind.k-llm { color: #16181a; border-color: var(--accent); background: var(--accent); }
 .feed-kind.k-tool { color: var(--steel); border-color: var(--steel); background: var(--steel-soft); }
+.feed-kind.k-mcp { color: #16181a; border-color: var(--steel); background: var(--steel); }
 .feed-kind.k-mem, .feed-kind.k-skill { color: var(--success); border-color: var(--success); background: var(--success-soft); }
 .feed-kind.k-error { color: #16181a; border-color: var(--danger); background: var(--danger); }
 .feed-body { min-width: 0; }
@@ -383,7 +514,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .io-block.expanded .io-body { max-height: none; }
 
 @media (max-width: 1180px) {
-  .workspace { grid-template-columns: 280px minmax(0, 1fr); }
+  .workspace { grid-template-columns: 300px minmax(0, 1fr); }
   .flow-col { grid-template-columns: 1fr; grid-template-rows: 1.15fr 1fr; }
 }
 @media (max-width: 768px) {
@@ -477,8 +608,10 @@ let TOTAL_LOOPS = 0;
 const state = {
   idx: 0, playing: true, filterNode: null, selectedEvent: null,
   calls: 0, tokensIn: 0, tokensOut: 0, cost: 0, ioExpanded: {}, lastDetailPaint: 0,
-  busy: false, liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '', controller: null
+  busy: false, liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '', controller: null,
+  livePhase: null, thinkExpanded: true, stickChat: true, turnStartedAt: 0, turnDurationMs: 0, doneLoops: 0
 };
+const MCP_NODES = { 'tool:fs': 1, 'tool:fetch': 1 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function fmtTime(ms) { return '00:' + (ms / 1000).toFixed(1).padStart(4, '0'); }
@@ -507,41 +640,343 @@ function renderTop() {
   const loop = state.idx ? EVENTS[state.idx - 1].loop : 0;
   $('loopPill').textContent = loop + ' / ' + TOTAL_LOOPS;
   $('pauseBtn').textContent = state.playing ? '暂停' : '继续';
-  const finished = EVENTS.length > 0 && state.idx >= EVENTS.length;
+  const finished = !state.busy && EVENTS.length > 0 && state.idx >= EVENTS.length;
   $('liveBadge').classList.toggle('paused', !state.playing || finished);
   $('liveText').textContent = finished ? 'TRACE DONE' : (state.playing ? 'LIVE TRACE' : 'PAUSED');
 }
 
+function inlineMd(s) {
+  const stash = [];
+  s = s.replace(/`([^`\n]+)`/g, (_, c) => {
+    stash.push(`<code class="md-code">${c}</code>`);
+    return '\u0001' + (stash.length - 1) + '\u0001';
+  });
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = s.replace(/\u0001(\d+)\u0001/g, (_, i) => stash[+i]);
+  return s;
+}
+
+function renderMdProse(chunk) {
+  const lines = chunk.split('\n');
+  let html = '', list = null, tbl = null;
+  const closeList = () => { if (list) { html += `</${list}>`; list = null; } };
+  const flushTable = () => {
+    if (tbl && tbl.length) {
+      let t = '<table class="md-tbl"><thead><tr>' + tbl[0].map(c => `<th>${inlineMd(c)}</th>`).join('') + '</tr></thead><tbody>';
+      for (let i = 1; i < tbl.length; i++) {
+        const r = tbl[i];
+        t += '<tr>' + tbl[0].map((_, j) => `<td>${inlineMd(r[j] || '')}</td>`).join('') + '</tr>';
+      }
+      html += t + '</tbody></table>';
+    }
+    tbl = null;
+  };
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, '');
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      closeList();
+      const cells = line.trim().slice(1, -1).split('|').map(c => c.trim());
+      if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
+      if (!tbl) tbl = [];
+      tbl.push(cells);
+      continue;
+    }
+    flushTable();
+    let lm;
+    if ((lm = line.match(/^(#{1,4})\s+(.+)$/))) { closeList(); html += `<div class="md-h h${lm[1].length}">${inlineMd(lm[2])}</div>`; continue; }
+    if ((lm = line.match(/^\s*[-*•]\s+(.+)$/))) {
+      if (list !== 'ul') { closeList(); html += '<ul class="md-ul">'; list = 'ul'; }
+      html += `<li>${inlineMd(lm[1])}</li>`; continue;
+    }
+    if ((lm = line.match(/^\s*\d+[.、)]\s+(.+)$/))) {
+      if (list !== 'ol') { closeList(); html += '<ol class="md-ol">'; list = 'ol'; }
+      html += `<li>${inlineMd(lm[1])}</li>`; continue;
+    }
+    if (!line.trim()) { closeList(); continue; }
+    closeList();
+    html += `<div class="md-p">${inlineMd(line)}</div>`;
+  }
+  closeList(); flushTable();
+  return html;
+}
+
+function renderMarkdown(src) {
+  const text = esc(src || '');
+  const fence = /```([a-zA-Z0-9_+#.-]*)\n?([\s\S]*?)(```|$)/g;
+  let out = '', last = 0, m;
+  while ((m = fence.exec(text)) !== null) {
+    out += renderMdProse(text.slice(last, m.index));
+    const lang = m[1] || 'text';
+    out += `<div class="md-pre-wrap"><div class="md-pre-h">${esc(lang)}</div><pre class="md-pre">${m[2].replace(/^\n+|\n+$/, '')}</pre></div>`;
+    last = fence.lastIndex;
+  }
+  out += renderMdProse(text.slice(last));
+  return out;
+}
+
+function isMcpEvent(ev) {
+  return !!(ev && (ev.channel === 'mcp' || MCP_NODES[ev.node] || String(ev.tool || '').startsWith('mcp:')));
+}
+
+function fmtBrief(v, limit) {
+  if (v == null || v === '') return '';
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  const max = limit || 52;
+  return s.length > max ? s.slice(0, max) + '…' : s;
+}
+
+function phaseFromEvent(ev) {
+  if (!ev) return { phase: 'thinking', round: 1 };
+  const round = ev.loop || 1;
+  if (ev.error) return { phase: 'error', round };
+  if (ev.kind === 'tool') {
+    const mcp = isMcpEvent(ev);
+    const inp = (ev.payload && ev.payload.input) || {};
+    if (mcp) {
+      const params = inp.params || {};
+      const toolLabel = String(ev.tool || '');
+      const server = params.server || (toolLabel.startsWith('mcp:') ? toolLabel.split('/')[0].replace('mcp:', '').trim() : 'mcp');
+      return {
+        phase: 'mcp_call', round, server,
+        mcp_tool: params.name || toolLabel.split('/').pop().trim(),
+        tool: params.name || toolLabel,
+        brief: fmtBrief(params.arguments, 52),
+      };
+    }
+    return {
+      phase: 'tool_call', round, tool: inp.name || ev.tool || 'tool',
+      label: ev.tool || inp.name || 'tool', brief: fmtBrief(inp.arguments, 52),
+    };
+  }
+  if (ev.kind === 'context') {
+    if (ev.node === 'tool:mcp') return { phase: 'mcp_ready', round };
+    if (ev.title && ev.title.indexOf('回填') !== -1) return { phase: 'context_merge', round: round + 1 };
+    return { phase: 'preparing', round };
+  }
+  if (ev.kind === 'llm') return { phase: ev.active ? 'thinking' : 'generating', round };
+  if (ev.kind === 'answer') return { phase: 'done', round };
+  return { phase: 'thinking', round };
+}
+
+function resolveStatus() {
+  if (state.liveError) {
+    return {
+      key: 'error', badge: 'ERR', title: '执行异常', tone: 'danger', led: 'led-steady', stage: 1,
+      desc: '本次对话未能完成，请查看下方错误详情与右侧异常 Span。', tags: [], busy: false,
+    };
+  }
+  let ph = state.livePhase;
+  if (!state.busy) {
+    if (EVENTS.length && state.idx < EVENTS.length) {
+      ph = phaseFromEvent(EVENTS[Math.max(0, state.idx - 1)]);
+    } else if (state.liveAsk || state.liveAnswer || state.doneLoops > 0) {
+      ph = { phase: 'done', round: state.doneLoops || TOTAL_LOOPS };
+    } else {
+      ph = { phase: 'thinking', round: 1 };
+    }
+  }
+  if (!ph) ph = { phase: 'thinking', round: 1 };
+  const round = ph.round || 1;
+  switch (ph.phase) {
+    case 'preparing':
+      return { key: 'preparing', badge: 'PREP', title: '组装上下文', tone: 'steel', led: 'led-fast', stage: 0,
+        desc: '加载工具 Schema 与输入消息，构建单次对话请求体…', tags: [], busy: true };
+    case 'thinking':
+      return { key: 'thinking', badge: 'THINK', title: '思考中', tone: 'steel', led: 'led-slow', stage: round > 1 ? 2 : 0,
+        desc: round > 1
+          ? `第 ${round} 轮思考 · 模型正在阅读工具返回结果，推演下一步动作`
+          : '第 1 轮思考 · 模型正在理解任务语义，决策直接回答或调用工具',
+        hasDots: true, tags: [{ k: 'MODE', v: 'DeepSeek 推理决策' }], busy: true };
+    case 'reasoning':
+      return { key: 'reasoning', badge: 'REASON', title: '深度思考中', tone: 'steel', led: 'led-fast', stage: 0,
+        desc: `思维链推理实时输出中 · 已生成思考内容 ${state.liveReasoning.length} 字`, tags: [{ k: 'CoT', v: 'reasoning_content' }], busy: true };
+    case 'mcp_ready':
+      return { key: 'mcp_ready', badge: 'MCP', title: 'MCP 服务已就绪', tone: 'steel', led: 'led-slow', stage: 0,
+        desc: 'stdio 握手与工具发现完成，进入模型推理…', tags: [{ k: 'TRANSPORT', v: 'stdio / JSON-RPC 2.0' }], busy: true };
+    case 'tool_planning':
+      return { key: 'tool_planning', badge: 'PLAN', title: '规划工具调用', tone: 'accent', led: 'led-fast', stage: 1,
+        desc: '模型已决策调用工具，正在流式拼装函数调用参数',
+        hasDots: true, tags: [{ k: 'TOOL_CHOICE', v: 'auto' }], busy: true };
+    case 'mcp_call':
+      return { key: 'mcp_call', badge: 'MCP', title: '正在调用 MCP 工具', tone: 'steel', led: 'led-fast', stage: 1,
+        desc: `stdio tools/call · ${esc(ph.server || 'mcp')} / ${esc(ph.mcp_tool || ph.tool || '')}`,
+        rawDesc: true,
+        tags: [
+          { k: '通道', v: 'MCP stdio', hl: true },
+          ph.server ? { k: '服务', v: ph.server } : null,
+          { k: '方法', v: 'tools/call' },
+          ph.brief ? { k: '参数', v: ph.brief } : null,
+        ].filter(Boolean), busy: true };
+    case 'tool_call':
+      return { key: 'tool_call', badge: 'TOOL', title: '正在调用内置工具', tone: 'accent', led: 'led-fast', stage: 1,
+        desc: `函数 ${ph.tool || ''} 执行中 · 正在请求外部数据并等待响应…`,
+        tags: [
+          { k: '类型', v: 'Function Call', hl: true },
+          { k: '工具', v: ph.tool || '' },
+          ph.brief ? { k: '入参', v: ph.brief } : null,
+        ].filter(Boolean), busy: true };
+    case 'context_merge':
+      return { key: 'context_merge', badge: 'MERGE', title: '回填工具结果', tone: 'steel', led: 'led-fast', stage: 2,
+        desc: '将工具输出追加至 messages 上下文，准备发起下一轮推理…', tags: [], busy: true };
+    case 'generating':
+      return { key: 'generating', badge: 'STREAM', title: '正在生成回答', tone: 'accent', led: 'led-steady', stage: 3,
+        desc: `模型流式输出回答中 · 已接收 ${state.liveAnswer.length} 字符`,
+        tags: [{ k: 'STREAM', v: 'SSE delta' }], busy: true };
+    default:
+      return { key: 'done', badge: 'DONE', title: '回答完成', tone: 'success', led: 'led-steady', stage: 4,
+        desc: `全流程执行完毕 · 共 ${state.doneLoops || round || 1} 轮模型推理，会话状态不保留`, tags: [], busy: false };
+  }
+}
+
+const STAGE_LABELS = ['理解推理', '调用工具', '整合结果', '生成回答'];
+const SUGGESTIONS = [
+  { tag: 'TOOL', cls: 't-tool', q: '北京和上海今天天气怎么样？' },
+  { tag: 'MCP', cls: 't-mcp', q: '读取 README.md 前 60 行，总结项目启动方式' },
+  { tag: 'MCP+TOOL', cls: 't-mcp', q: '读取 city.txt 中的城市列表，查询第一个城市的天气' },
+];
+
 function renderChat() {
   const box = $('chatBody');
-  const skeleton = '<div class="skeleton"><i class="sk-line w1"></i><i class="sk-line w2"></i><i class="sk-line w3"></i></div>';
-  const busy = state.busy;
-  const lastEv = EVENTS[state.idx - 1];
-  const toolBusy = busy && lastEv && lastEv.kind === 'tool';
-  const statusText = state.liveError
-    ? '调用失败 · 右侧查看错误事件'
-    : (busy
-      ? (toolBusy ? '调用工具中 · 右侧查看执行流水'
-        : (state.liveReasoning ? '生成中 · 思维链输出中…' : '生成中 · 右侧查看执行流水'))
-      : '已生成回答 · 右侧查看执行流水');
-  let html = state.liveAsk
-    ? `<div class="msg user"><div class="msg-role">&gt; 用户</div><div class="bubble">${esc(state.liveAsk)}</div></div>`
-    : '<div class="empty">等待提问 · 试试「北京天气」或「读取 README.md 介绍项目」</div>';
-  if (state.liveAnswer) {
-    html += `<div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">
-      <div class="answer-text" id="liveAnswerText">${esc(state.liveAnswer)}</div>
-      <div class="chat-status ${busy ? '' : 'done'}"><span class="dot"></span><span>${esc(statusText)}</span></div>
-    </div></div>`;
-  } else if (busy) {
-    html += `<div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">${skeleton}
-      <div class="chat-status"><span class="dot"></span><span>${esc(statusText)}</span></div></div></div>`;
+  const st = resolveStatus();
+  let html = '';
+  if (state.liveAsk) {
+    html += `<div class="msg user"><div class="msg-role">USER INPUT <i></i></div><div class="bubble">${esc(state.liveAsk)}</div></div>`;
   }
-  if (state.liveError) {
-    html += `<div class="msg agent"><div class="msg-role">ERROR</div><div class="bubble"><div class="chat-error">${esc(state.liveError)}</div></div></div>`;
+  if (!state.liveAsk && !state.busy) {
+    html += `<div class="standby">
+      <div class="standby-h"><i></i>AGENT STANDBY // 终端待命</div>
+      <div class="standby-p">支持内置天气工具与 MCP 只读文件、网页抓取工具。选择下方示例或直接输入任务，左侧卡片将实时呈现思考、工具调用与生成状态。</div>
+      <div class="standby-label">QUICK PRESETS // 点击填入输入框</div>
+      ${SUGGESTIONS.map(s => `<button type="button" class="sug-btn" data-q="${esc(s.q)}"><span class="sug-tag ${s.cls}">${s.tag}</span><span>${esc(s.q)}</span><span class="sug-arrow">→</span></button>`).join('')}
+    </div>`;
+  } else {
+    const stages = STAGE_LABELS.map((lb, i) => {
+      const cls = (st.stage >= 4 || i < st.stage) ? 'done' : (i === st.stage ? (st.busy ? 'cur' : 'done') : '');
+      return `<div class="stg ${cls}">${lb}</div>`;
+    }).join('');
+    const allSteps = [];
+    for (let i = 0; i < state.idx; i++) {
+      const ev = EVENTS[i];
+      if (!ev || ev.kind === 'user') continue;
+      let code = 'CTX', cc = '';
+      if (ev.kind === 'tool') { code = isMcpEvent(ev) ? 'MCP' : 'TLS'; cc = isMcpEvent(ev) ? 'c-mcp' : 'c-tls'; }
+      else if (ev.kind === 'llm') { code = 'LLM'; cc = 'c-llm'; }
+      else if (ev.kind === 'answer') { code = 'OUT'; cc = 'c-out'; }
+      else if (ev.node === 'tool:mcp') { code = 'MCP'; cc = 'c-mcp'; }
+      allSteps.push({ i, ev, code, cc });
+    }
+    const tailSteps = allSteps.slice(-6);
+    const stepsHtml = allSteps.length
+      ? `<div class="ac-steps">
+          <div class="ac-steps-h"><span>EXEC TRACE // 执行轨迹</span><span>点击查看 Span ↗</span></div>
+          ${allSteps.length > 6 ? `<div class="ac-steps-more">… 已折叠前 ${allSteps.length - 6} 步（完整记录见执行流水）</div>` : ''}
+          ${tailSteps.map(s => `<div class="st-row ${state.selectedEvent === s.i ? 'selected' : ''}" data-ev="${s.i}" title="${esc(s.ev.title)}">
+            <span class="st-code ${s.cc}">${s.code}</span>
+            <span class="st-name">${esc(s.ev.title)}</span>
+            <span class="st-dur ${s.ev.active ? 'run' : ''}">${s.ev.active ? '执行中' : fmtDur(s.ev.dur)}</span>
+          </div>`).join('')}
+        </div>` : '';
+    const thinkHtml = state.liveReasoning
+      ? `<div class="ac-think">
+          <button type="button" class="ac-think-head" data-act="think"><span>${state.thinkExpanded ? '▾' : '▸'} REASONING // 思考过程</span><span class="cnt" id="liveThinkCnt">${state.liveReasoning.length} 字</span></button>
+          <div class="ac-think-body ${state.thinkExpanded ? '' : 'collapsed'}" id="liveThinkBody">${esc(state.liveReasoning)}</div>
+        </div>` : '';
+    let contentHtml = '';
+    const showAnswer = state.liveAnswer && (state.busy || state.idx >= EVENTS.length || st.key === 'generating');
+    if (showAnswer) {
+      const cur = st.key === 'generating' ? '<span class="type-cursor">▋</span>' : '';
+      contentHtml += `<div class="ac-pad"><div class="ac-answer md" id="liveAnswerBody">${renderMarkdown(state.liveAnswer)}${cur}</div></div>`;
+    } else if (st.busy && ['preparing', 'thinking', 'reasoning', 'tool_planning', 'context_merge'].indexOf(st.key) !== -1) {
+      contentHtml += `<div class="ac-pad" style="padding-top:2px;padding-bottom:4px"><div class="skeleton"><i class="sk-line w1"></i><i class="sk-line w2"></i><i class="sk-line w3"></i></div></div>`;
+    } else if (st.key === 'done' && !state.liveError) {
+      contentHtml += '<div class="ac-pad"><div class="md-p" style="color:var(--text-3)">（模型未返回文本内容）</div></div>';
+    }
+    if (state.liveError) {
+      contentHtml += `<div class="ac-pad"><div class="chat-error" style="margin-top:0">${esc(state.liveError)}</div></div>`;
+    }
+
+    const visibleEvs = EVENTS.slice(0, state.idx).filter(Boolean);
+    const toolEvs = visibleEvs.filter(e => e.kind === 'tool');
+    const mcpCnt = toolEvs.filter(isMcpEvent).length;
+    const toolCnt = toolEvs.length - mcpCnt;
+    const curLoop = st.key === 'done' ? (state.doneLoops || TOTAL_LOOPS) : (EVENTS[state.idx - 1] ? EVENTS[state.idx - 1].loop : 1);
+    let elapsedMs = state.turnDurationMs;
+    if (!elapsedMs) {
+      if (st.busy && state.turnStartedAt) elapsedMs = Math.max(0, Date.now() - state.turnStartedAt);
+      else elapsedMs = visibleEvs.reduce((n, e) => n + (e.dur || 0), 0);
+    }
+    const timeStr = fmtDur(Math.round(elapsedMs));
+
+    html += `<div class="msg agent"><div class="msg-role">AGENT <i style="background:var(--${st.tone === 'danger' ? 'danger' : st.tone === 'success' ? 'success' : st.tone === 'steel' ? 'steel' : 'accent'})"></i><span style="font-weight:400;letter-spacing:.06em">// 实时作业回执</span></div>
+      <div class="acard tone-${st.tone} ${st.busy ? 'is-busy' : ''}">
+        <div class="ac-hazard"></div>
+        <div class="ac-head">
+          <span class="ac-led ${st.led}"></span>
+          <span class="ac-badge">${st.badge}</span>
+          <span class="ac-title" id="acTitle">${st.title}</span>
+          <span class="ac-time" id="acTime">${timeStr}</span>
+        </div>
+        <div class="ac-body">
+          <div class="ac-sub" id="acDesc">${st.rawDesc ? st.desc : esc(st.desc)}${st.hasDots ? dotsHtml() : ''}</div>
+          ${st.tags.length ? `<div class="ac-tags">${st.tags.map(t => `<span class="ac-tag ${t.hl ? 'hl' : ''}">${esc(t.k)}: <b>${esc(t.v)}</b></span>`).join('')}</div>` : ''}
+          <div class="ac-stages">${stages}</div>
+          ${thinkHtml}
+          ${stepsHtml}
+        </div>
+        ${contentHtml}
+        <div class="ac-foot">
+          <span>LOOP <b>${curLoop}</b></span>
+          <span>MCP <b>${mcpCnt}</b></span>
+          <span>TOOL <b>${toolCnt}</b></span>
+          <span>TOK <b>${state.tokensIn.toLocaleString()}/${state.tokensOut.toLocaleString()}</b></span>
+          <span class="cost">费用 <b>¥${state.cost.toFixed(4)}</b></span>
+        </div>
+      </div></div>`;
   }
-  html += '<div class="chat-divider">// 工具调用模式 · 可查天气、只读项目文件、抓取网页 · 无历史上下文</div>';
+  html += '<div class="chat-divider">// 单次对话无历史 · 工具：get_weather / MCP filesystem（只读）/ MCP fetch</div>';
   box.innerHTML = html;
-  if (box.scrollHeight) box.scrollTop = box.scrollHeight;
+  if (state.stickChat) {
+    const card = box.querySelector('.acard');
+    if (card) {
+      const topInBox = card.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      if (topInBox - 12 < box.scrollTop || st.key === 'done') box.scrollTop = Math.max(0, topInBox - 12);
+      else box.scrollTop = box.scrollHeight;
+    } else {
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  box.querySelectorAll('.sug-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      $('chatInput').value = btn.dataset.q || '';
+      updateSend();
+      $('chatInput').focus();
+    });
+  });
+  box.querySelectorAll('.st-row').forEach(row => {
+    row.addEventListener('click', () => {
+      const i = +row.dataset.ev;
+      state.selectedEvent = i;
+      box.querySelectorAll('.st-row').forEach(r => r.classList.toggle('selected', +r.dataset.ev === i));
+      renderDetail(); renderFeed(); renderTimeline();
+    });
+  });
+  const thinkBtn = box.querySelector('[data-act="think"]');
+  if (thinkBtn) {
+    thinkBtn.addEventListener('click', () => {
+      state.thinkExpanded = !state.thinkExpanded;
+      const body = $('liveThinkBody');
+      if (body) {
+        body.classList.toggle('collapsed', !state.thinkExpanded);
+        thinkBtn.querySelector('span').textContent = (state.thinkExpanded ? '▾' : '▸') + ' REASONING // 思考过程';
+      }
+    });
+  }
+}
+
+function dotsHtml() {
+  return '<span class="ac-dots"><i>.</i><i>.</i><i>.</i></span>';
 }
 
 function updateSend() {
@@ -550,8 +985,9 @@ function updateSend() {
   $('sendBtn').disabled = !canSend;
   $('pauseBtn').disabled = state.busy;
   $('replayBtn').disabled = state.busy;
+  const ph = state.livePhase && state.livePhase.phase;
   $('chatPlaceholder').textContent = state.busy
-    ? '正在调用 DeepSeek…'
+    ? (ph === 'mcp_call' ? '正在执行 MCP 工具…' : ph === 'tool_call' ? '正在执行内置工具…' : ph === 'generating' ? '正在流式生成回答…' : '模型思考与决策中…')
     : (canSend ? 'Enter 发送 · Shift+Enter 换行' : '输入内容后按 Enter 或点击发送');
 }
 
@@ -563,7 +999,7 @@ function renderFeed() {
     const hidden = state.filterNode && ev.node !== state.filterNode;
     const active = ev.active && i === state.idx - 1;
     const cls = ['feed-item', hidden ? 'hidden' : '', ev.error ? 'is-error' : (active ? 'active' : 'is-done'), state.selectedEvent === i ? 'selected' : ''].join(' ');
-    const [code, kindClass] = ev.error ? ['ERR', 'k-error'] : (KIND_CODE[ev.kind] || ['EVT', '']);
+    const [code, kindClass] = ev.error ? ['ERR', 'k-error'] : (isMcpEvent(ev) ? ['MCP', 'k-mcp'] : (KIND_CODE[ev.kind] || ['EVT', '']));
     return `<div class="${cls}" data-i="${i}" tabindex="0" role="button">
       <span class="feed-no">${String(i + 1).padStart(2, '0')}</span>
       <span class="feed-dot"></span>
@@ -669,6 +1105,7 @@ function renderDetail() {
   } else {
     html += `<div class="kv">
       <span class="k">类型</span><span class="v mono">${esc(ev.kind)}</span>
+      ${ev.kind === 'tool' ? `<span class="k">通道</span><span class="v mono">${isMcpEvent(ev) ? 'MCP · stdio JSON-RPC' : '内置函数 · Python'}</span>` : ''}
       ${ev.tool ? `<span class="k">工具</span><span class="v mono">${esc(ev.tool)}</span>` : ''}
       <span class="k">耗时</span><span class="v">${fmtDur(ev.dur)}</span>
       ${ev.errorDesc ? `<span class="k">错误</span><span class="v mono" style="color:var(--danger)">${esc(ev.errorDesc)}</span>` : ''}
@@ -708,7 +1145,7 @@ function tick() {
 function start() { stopTimer(); state.playing = true; tick(); }
 function replay() {
   if (state.busy || !EVENTS.length) return;
-  Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null, ioExpanded:{}});
+  Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null, ioExpanded:{}, livePhase:null, stickChat:true});
   $('feed').innerHTML = '';
   $('timeline').innerHTML = '';
   render();
@@ -729,7 +1166,12 @@ function upsertLiveEvent(seq, ev) {
   EVENTS[i] = ev;
   MAX_OFF = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.off + e.dur));
   TOTAL_LOOPS = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.loop));
-  if (ev.active && ev.kind === 'llm') state.liveReasoning = '';
+  if (ev.active && ev.kind === 'llm') {
+    if (state.livePhase && state.livePhase.round !== ev.loop) state.liveReasoning = '';
+  }
+  if (ev.active && state.busy && !state.liveError) {
+    state.livePhase = phaseFromEvent(ev);
+  }
   if (i < state.idx) {
     state.selectedEvent = Math.min(state.selectedEvent, state.idx - 1);
     recomputeStats();
@@ -753,6 +1195,8 @@ async function sendChat() {
   Object.assign(state, {
     idx: 0, playing: true, filterNode: null, selectedEvent: null, ioExpanded: {},
     busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '',
+    livePhase: { phase: 'preparing', round: 1 }, thinkExpanded: true, stickChat: true,
+    turnStartedAt: Date.now(), turnDurationMs: 0, doneLoops: 0,
     controller: new AbortController()
   });
   $('metaTask').textContent = LIVE_SESSION.task;
@@ -778,12 +1222,24 @@ async function sendChat() {
       }
       return null;
     };
-    if (type === 'span') upsertLiveEvent(msg.seq, msg.event);
-    else if (type === 'delta') {
+    if (type === 'span') {
+      upsertLiveEvent(msg.seq, msg.event);
+      updateSend();
+    } else if (type === 'phase') {
+      state.livePhase = msg;
+      renderChat();
+      updateSend();
+    } else if (type === 'delta') {
       state.liveAnswer += msg.content;
-      const el = $('liveAnswerText');
-      if (el) { el.textContent = state.liveAnswer; $('chatBody').scrollTop = $('chatBody').scrollHeight; }
-      else renderChat();
+      const el = $('liveAnswerBody');
+      if (el && state.busy) {
+        el.innerHTML = renderMarkdown(state.liveAnswer) + '<span class="type-cursor">▋</span>';
+        if (state.livePhase && state.livePhase.phase === 'generating') {
+          const desc = $('acDesc');
+          if (desc) desc.textContent = `模型流式输出回答中 · 已接收 ${state.liveAnswer.length} 字符`;
+        }
+        if (state.stickChat) $('chatBody').scrollTop = $('chatBody').scrollHeight;
+      } else renderChat();
       const cur = lastLlm();
       if (cur && cur.ev.payload) {
         cur.ev.payload.output = state.liveAnswer;
@@ -794,24 +1250,48 @@ async function sendChat() {
         }
       }
     } else if (type === 'reasoning') {
+      const first = !state.liveReasoning;
       state.liveReasoning += msg.content;
       const cur = lastLlm();
       if (cur && cur.ev.span) {
         cur.ev.span.think = state.liveReasoning;
         if (state.selectedEvent === cur.i) renderDetail();
       }
-      renderChat();
+      const body = $('liveThinkBody');
+      if (!first && body) {
+        body.textContent = state.liveReasoning;
+        const cnt = $('liveThinkCnt');
+        if (cnt) cnt.textContent = state.liveReasoning.length + ' 字';
+        const desc = $('acDesc');
+        if (desc && state.livePhase && state.livePhase.phase === 'reasoning') {
+          desc.textContent = `思维链推理实时输出中 · 已生成思考内容 ${state.liveReasoning.length} 字`;
+        }
+        body.scrollTop = body.scrollHeight;
+        if (state.stickChat) $('chatBody').scrollTop = $('chatBody').scrollHeight;
+      } else {
+        if (first) state.thinkExpanded = true;
+        renderChat();
+      }
     } else if (type === 'reset') {
       state.liveAnswer = '';
       const cur = lastLlm();
       if (cur && cur.ev.payload) cur.ev.payload.output = '';
+      state.livePhase = { phase: 'context_merge', round: (state.livePhase && state.livePhase.round) || 1 };
       renderChat();
     } else if (type === 'done') {
       state.liveError = '';
-      if (msg.loops) TOTAL_LOOPS = Math.max(TOTAL_LOOPS, msg.loops);
+      if (msg.loops) {
+        TOTAL_LOOPS = Math.max(TOTAL_LOOPS, msg.loops);
+        state.doneLoops = msg.loops;
+      }
+      state.turnDurationMs = Date.now() - state.turnStartedAt;
+      state.stickChat = true;
+      state.livePhase = { phase: 'done', round: state.doneLoops || TOTAL_LOOPS };
       render();
+      updateSend();
     } else if (type === 'error') {
       state.liveError = msg.message || '调用失败';
+      state.turnDurationMs = Date.now() - state.turnStartedAt;
       render();
     }
   };
@@ -848,6 +1328,7 @@ async function sendChat() {
   } finally {
     state.busy = false;
     state.controller = null;
+    if (!state.turnDurationMs && state.turnStartedAt) state.turnDurationMs = Date.now() - state.turnStartedAt;
     updateSend();
     render();
   }
@@ -871,6 +1352,15 @@ $('chatInput').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
 });
 $('sendBtn').addEventListener('click', sendChat);
+$('chatBody').addEventListener('scroll', () => {
+  const b = $('chatBody');
+  state.stickChat = b.scrollHeight - b.scrollTop - b.clientHeight < 80;
+});
+setInterval(() => {
+  if (!state.busy || !state.turnStartedAt) return;
+  const el = $('acTime');
+  if (el) el.textContent = fmtDur(Math.max(0, Date.now() - state.turnStartedAt));
+}, 200);
 initLive();
 fetch(API_BASE + '/api/health').then(r => r.json()).then(d => {
   if (!d.key_configured) $('chatPlaceholder').textContent = '未配置 DEEPSEEK_API_KEY · 请在 .env 中写入后重新发送';

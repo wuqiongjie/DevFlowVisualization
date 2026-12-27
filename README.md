@@ -52,7 +52,10 @@ python -m uvicorn agent.server:app --reload
 
 轨迹展示：
 - 服务上下文后新增 `node=tool:mcp` 的「MCP 服务连接」事件，展示握手协议版本、启动命令、工具过滤结果与失败原因；
-- 文件类工具事件 `node=tool:fs`，网页抓取 `node=tool:fetch`，INPUT 展示标准 MCP JSON-RPC `tools/call` 请求体，OUTPUT 为统一封装的工具返回；回填给模型的文本上限 12000 字符（超出自动截断标注）。
+- 文件类工具事件 `node=tool:fs`，网页抓取 `node=tool:fetch`，INPUT 展示标准 MCP JSON-RPC `tools/call` 请求体，OUTPUT 为统一封装的工具返回；回填给模型的文本上限 12000 字符（超出自动截断标注）；
+- 所有工具调用（含内置 `get_weather`）均先推送一条 `active=true` 的工具 Span（带 `channel: "mcp" | "builtin"` 与 `phase` 阶段事件），工具执行结束后再以相同 `seq` 推送最终结果 Span，前端据此在左侧回执卡片实时展示「正在调用 MCP / 正在调用内置工具」。
+
+会话窗回复卡片采用工业作业回执样式：状态斜纹顶带、状态铭牌与实时计时、四段宏观阶段条、可折叠思考过程、可点击联动的执行轨迹摘要、轻量 Markdown 正文（代码块/表格/列表）与底部 token/费用回执；待机时提供 TOOL / MCP / 组合工具快捷预设。
 
 ## 命令行单次对话
 
@@ -86,7 +89,7 @@ CLI 打印工具调用记录、回答及模型、圈数、工具名、输入/输
 | `GET /` | 托管 `index.html` |
 | `GET /api/health` | 返回密钥是否已配置、当前模型与已注册工具列表 |
 | `POST /api/chat` | 非流式单次对话，返回 `answer`、`usage`、`cost_cny`、`events`、`loops`、`tools` |
-| `POST /api/chat/stream` | SSE 流式对话，事件类型：`span`（按 `seq` 更新，含 `payload.input` / `payload.output`）、`delta`、`reasoning`、`reset`、`done`、`error` |
+| `POST /api/chat/stream` | SSE 流式对话，事件类型：`span`（按 `seq` upsert，工具含执行前 `active=true` 与完成后替换两帧，附 `channel`）、`phase`（`thinking` / `reasoning` / `generating` / `tool_planning` / `mcp_call` / `tool_call`，含 `round` 及工具名、server、参数摘要）、`delta`、`reasoning`、`reset`、`done`、`error` |
 
 请求体统一为 `{"message": "你的问题"}`。`.env` 在每次请求时读取，保存后无需重启服务即可生效。
 

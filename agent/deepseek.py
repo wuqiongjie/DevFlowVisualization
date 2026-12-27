@@ -135,6 +135,7 @@ class DeepSeekClient:
         calls: dict[int, dict[str, Any]] = {}
         usage: dict[str, Any] = {}
         model = self.s.model
+        announced_tool_plan = False
         async with httpx.AsyncClient(timeout=self.s.timeout, follow_redirects=True) as client:
             try:
                 async with client.stream(
@@ -169,7 +170,11 @@ class DeepSeekClient:
                         reasoning = delta.get("reasoning_content")
                         if reasoning:
                             yield {"type": "reasoning", "content": reasoning}
-                        for tc in delta.get("tool_calls") or []:
+                        tcs = delta.get("tool_calls") or []
+                        if tcs and not announced_tool_plan:
+                            announced_tool_plan = True
+                            yield {"type": "tool_planning"}
+                        for tc in tcs:
                             idx = int(tc.get("index") or 0)
                             slot = calls.setdefault(
                                 idx,

@@ -25,7 +25,7 @@ async def main() -> None:
                 parts = []
             elif kind == "span":
                 ev = data["event"]
-                if ev["kind"] == "tool":
+                if ev["kind"] == "tool" and not ev.get("active"):
                     print(f"[TOOL] {ev['tool']} · {ev['title']}")
             elif kind == "done":
                 meta = data

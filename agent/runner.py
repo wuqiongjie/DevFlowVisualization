@@ -192,20 +192,31 @@ async def run_agent(
         yield ("span", {"seq": seq_llm, "event": llm_event(
             seq_llm, round_no, off_llm, 1, active=True,
         )})
+        yield ("phase", {"phase": "thinking", "round": round_no})
 
         parts: list[str] = []
         think_parts: list[str] = []
         calls: list[dict[str, Any]] = []
         round_usage: dict[str, Any] = {}
         round_model = model
+        sent_reasoning_phase = False
+        sent_delta_phase = False
         try:
             async for item in client.stream_chat(messages, tools=all_schemas):
                 if item["type"] == "delta":
+                    if not sent_delta_phase:
+                        sent_delta_phase = True
+                        yield ("phase", {"phase": "generating", "round": round_no})
                     parts.append(item["content"])
                     yield ("delta", {"content": item["content"]})
                 elif item["type"] == "reasoning":
+                    if not sent_reasoning_phase:
+                        sent_reasoning_phase = True
+                        yield ("phase", {"phase": "reasoning", "round": round_no})
                     think_parts.append(item["content"])
                     yield ("reasoning", {"content": item["content"]})
+                elif item["type"] == "tool_planning":
+                    yield ("phase", {"phase": "tool_planning", "round": round_no})
                 elif item["type"] == "tool_calls":
                     calls = item["calls"]
                     round_usage = item.get("usage") or {}
@@ -261,51 +272,86 @@ async def run_agent(
             for call in calls:
                 name, arguments, call_id = call["name"], call["arguments"], call["id"]
                 tool_names.append(name)
-                off_tool = elapsed()
                 mcp_route = mcp.mcp_route(name) if mcp else None
 
+                # 先确定展示元数据并推送 active Span 与 phase 信号，再真正执行工具，
+                # 让前端在工具执行期间即可展示「调用 MCP / 调用工具」实时状态。
                 if mcp_route is not None and mcp is not None:
                     server_key, mcp_tool = mcp_route
-                    result = await mcp.call_tool(name, arguments)
                     node = mcp.tool_nodes.get(name, "tool:mcp")
                     label = mcp.tool_labels.get(name, name)
                     arg_key = mcp.tool_arg_keys.get(name, "")
                     brief = str(arguments.get(arg_key) or "") if arg_key else ""
                     title_prefix = mcp.tool_titles.get(name, f"MCP {mcp_tool}")
-                    title = f"{title_prefix} · {truncate(brief, 36)}" if brief else title_prefix
-                    desc = (
-                        f"通过 stdio 向 {server_key} 发起 tools/call（{mcp_tool}），"
-                        + ("执行成功。" if result.get("ok") else str(result.get("error", "执行失败")))
-                    )
+                    base_title = f"{title_prefix} · {truncate(brief, 36)}" if brief else title_prefix
+                    channel = "mcp"
+                    active_desc = f"正在通过 stdio 向 {server_key} 发起 tools/call（{mcp_tool}），等待返回…"
                     input_payload: dict[str, Any] = {
                         "jsonrpc": "2.0", "method": "tools/call",
                         "params": {"name": mcp_tool, "arguments": arguments},
                     }
+                    phase_data = {
+                        "phase": "mcp_call", "round": round_no, "tool": name,
+                        "server": server_key, "mcp_tool": mcp_tool, "label": label, "brief": brief,
+                    }
                 elif name == "get_weather":
-                    result = await call_tool(name, arguments, s)
                     node, label = TOOL_NODES[name], TOOL_LABELS[name]
                     city = arguments.get("city", "") if isinstance(arguments, dict) else ""
-                    title = f"天气查询 · {city or '参数缺失'}"
+                    base_title = f"天气查询 · {city or '参数缺失'}"
+                    brief = str(city or "")
+                    channel = "builtin"
+                    active_desc = f"正在调用 {label}（Open-Meteo 天气接口），等待返回…"
+                    input_payload = {"name": name, "arguments": arguments}
+                    phase_data = {
+                        "phase": "tool_call", "round": round_no, "tool": name,
+                        "label": label, "brief": brief, "arguments": arguments,
+                    }
+                else:
+                    node, label = "tool:other", name
+                    base_title = f"工具调用 · {name}"
+                    brief = ""
+                    channel = "builtin"
+                    active_desc = f"正在调用工具 {name}…"
+                    input_payload = {"name": name, "arguments": arguments}
+                    phase_data = {
+                        "phase": "tool_call", "round": round_no, "tool": name,
+                        "label": label, "brief": brief, "arguments": arguments,
+                    }
+
+                seq_tool = next_seq()
+                off_tool = elapsed()
+                yield ("span", {"seq": seq_tool, "event": make_event(
+                    seq_tool, node=node, kind="tool", loop=round_no,
+                    title=base_title, desc=active_desc,
+                    off=off_tool, dur=1, tool=label, channel=channel, active=True,
+                    payload={"input": input_payload, "output": "工具执行中，等待返回结果…"},
+                )})
+                yield ("phase", phase_data)
+
+                if mcp_route is not None and mcp is not None:
+                    server_key, mcp_tool = mcp_route
+                    result = await mcp.call_tool(name, arguments)
+                    desc = (
+                        f"通过 stdio 向 {server_key} 发起 tools/call（{mcp_tool}），"
+                        + ("执行成功。" if result.get("ok") else str(result.get("error", "执行失败")))
+                    )
+                elif name == "get_weather":
+                    result = await call_tool(name, arguments, s)
                     desc = f"调用 {label}({json.dumps(arguments, ensure_ascii=False)})，" + (
                         "返回实况与未来 3 天预报。" if result.get("ok") else str(result.get("error", "执行失败"))
                     )
-                    input_payload = {"name": name, "arguments": arguments}
                 else:
                     result = await call_tool(name, arguments, s)
-                    node, label = "tool:other", name
-                    title = f"工具调用 · {name}"
                     desc = f"未知或不可用工具：{name}"
-                    input_payload = {"name": name, "arguments": arguments}
 
                 results.append({"tool_call_id": call_id, "name": name, "result": result})
                 ok = bool(result.get("ok"))
-                if not ok:
-                    title += "（失败）"
-                yield ("span", {"seq": next_seq(), "event": make_event(
-                    seq, node=node, kind="tool", loop=round_no,
-                    title=title, desc=desc,
+                final_title = base_title + ("（失败）" if not ok else "")
+                yield ("span", {"seq": seq_tool, "event": make_event(
+                    seq_tool, node=node, kind="tool", loop=round_no,
+                    title=final_title, desc=desc,
                     off=off_tool, dur=elapsed() - off_tool,
-                    tool=label,
+                    tool=label, channel=channel,
                     error=not ok, error_desc=None if ok else str(result.get("error", "")),
                     payload={
                         "input": input_payload,

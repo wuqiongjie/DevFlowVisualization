@@ -57,6 +57,7 @@ def make_event(
     error: bool = False,
     error_desc: str | None = None,
     active: bool = False,
+    channel: str | None = None,
 ) -> dict[str, Any]:
     ev: dict[str, Any] = {
         "seq": seq,
@@ -83,6 +84,8 @@ def make_event(
         ev["errorDesc"] = error_desc
     if active:
         ev["active"] = True
+    if channel is not None:
+        ev["channel"] = channel
     return ev
 
 
