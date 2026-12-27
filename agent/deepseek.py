@@ -21,7 +21,7 @@ class DeepSeekClient:
     def _headers(self) -> dict[str, str]:
         if not self.s.api_key:
             raise DeepSeekError(
-                "未配置 DEEPSEEK_API_KEY。请在项目根目录创建 .env 并写入 DEEPSEEK_API_KEY=sk-... 后重启服务。"
+                "未配置 DEEPSEEK_API_KEY。请在项目根目录创建 .env 并写入 DEEPSEEK_API_KEY=sk-... 后重新发起请求。"
             )
         return {
             "Authorization": f"Bearer {self.s.api_key}",

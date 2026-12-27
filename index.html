@@ -935,7 +935,7 @@ $('chatInput').addEventListener('keydown', e => {
 $('sendBtn').addEventListener('click', sendChat);
 loadSession(0);
 fetch(API_BASE + '/api/health').then(r => r.json()).then(d => {
-  if (!d.key_configured) $('chatPlaceholder').textContent = '未配置 DEEPSEEK_API_KEY · 请在 .env 中写入后重启服务';
+  if (!d.key_configured) $('chatPlaceholder').textContent = '未配置 DEEPSEEK_API_KEY · 请在 .env 中写入后重新发送';
 }).catch(() => {
   $('chatPlaceholder').textContent = 'Agent 服务未启动 · 运行 python -m uvicorn agent.server:app';
 });
