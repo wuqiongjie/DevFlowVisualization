@@ -45,6 +45,7 @@ class Settings:
     thinking: bool
     reasoning_effort: str
     timeout: float
+    weather_timeout: float
     host: str
     port: int
     # DeepSeek 官方单价（人民币 / 百万 token），按 deepseek-flash 峰谷定价默认值；
@@ -71,6 +72,7 @@ def get_settings() -> Settings:
         thinking=thinking in ("1", "true", "yes", "enabled", "on"),
         reasoning_effort=os.environ.get("DEEPSEEK_REASONING_EFFORT", "low").strip(),
         timeout=_float("DEEPSEEK_TIMEOUT", 120.0),
+        weather_timeout=_float("WEATHER_TIMEOUT", 10.0),
         host=os.environ.get("HOST", "127.0.0.1").strip(),
         port=_int("PORT", 8000),
         price_hit_offpeak=_float("DEEPSEEK_PRICE_HIT_OFFPEAK", 0.02),

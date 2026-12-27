@@ -421,12 +421,12 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 <div class="app">
   <main class="workspace">
     <section class="panel" aria-label="Agent 会话窗">
-      <div class="panel-head"><span class="panel-idx">01</span>会话终端 <span class="hint" id="chatHint">SESSION // 单次聊天</span></div>
+      <div class="panel-head"><span class="panel-idx">01</span>会话终端 <span class="hint" id="chatHint">SESSION // 工具调用</span></div>
       <div class="chat-meta">
         <div class="chat-meta-title">SESSION PARAMS</div>
-        <div class="chat-meta-row"><span>任务</span><span id="metaTask">单次聊天（DeepSeek）</span></div>
-        <div class="chat-meta-row"><span>会话 ID</span><span id="metaSessionId">live_single_turn</span></div>
-        <div class="chat-meta-row"><span>通道</span><span id="metaChannel">agent / deepseek</span></div>
+        <div class="chat-meta-row"><span>任务</span><span id="metaTask">天气工具调用（DeepSeek）</span></div>
+        <div class="chat-meta-row"><span>会话 ID</span><span id="metaSessionId">live_tool_call</span></div>
+        <div class="chat-meta-row"><span>通道</span><span id="metaChannel">agent / deepseek + tools</span></div>
       </div>
       <div class="chat-body" id="chatBody"></div>
       <div class="chat-input">
@@ -480,7 +480,7 @@ const NAMES = {
   'user': '用户', 'memory': '长期记忆', 'skill': '技能', 'context': '上下文',
   'llm': '大模型', 'permission': '权限', 'answer': '回答',
   'tool:db': '数据库', 'tool:resume': '简历检索', 'tool:sandbox': '沙箱',
-  'tool:mcp': 'MCP', 'tool:mail': '邮件', 'tool:other': '其他工具'
+  'tool:mcp': 'MCP', 'tool:mail': '邮件', 'tool:weather': '天气查询', 'tool:other': '其他工具'
 };
 const KIND_CODE = {
   'user': ['USR', ''], 'memory': ['MEM', 'k-mem'], 'skill': ['SKL', 'k-skill'],
@@ -750,7 +750,7 @@ const SESSIONS = [
 ];
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8000';
 const LIVE_SESSION = {
-  id: 'LIVE', label: 'LIVE · 真实单次对话', task: '单次聊天（DeepSeek）', sessionId: 'live_single_turn',
+  id: 'LIVE', label: 'LIVE · 天气工具调用', task: '天气工具调用（DeepSeek）', sessionId: 'live_tool_call',
   userAsk: '', agentText: '', events: [], live: true
 };
 SESSIONS.unshift(LIVE_SESSION);
@@ -813,12 +813,17 @@ function renderChat() {
   const skeleton = '<div class="skeleton"><i class="sk-line w1"></i><i class="sk-line w2"></i><i class="sk-line w3"></i></div>';
   if (s.live) {
     const busy = state.busy;
+    const lastEv = EVENTS[state.idx - 1];
+    const toolBusy = busy && lastEv && lastEv.kind === 'tool';
     const statusText = state.liveError
       ? '调用失败 · 右侧查看错误事件'
-      : (busy ? (state.liveReasoning ? '生成中 · 思维链输出中…' : '生成中 · 右侧查看执行流水') : '已生成回答 · 右侧查看执行流水');
+      : (busy
+        ? (toolBusy ? '调用天气工具中 · 右侧查看执行流水'
+          : (state.liveReasoning ? '生成中 · 思维链输出中…' : '生成中 · 右侧查看执行流水'))
+        : '已生成回答 · 右侧查看执行流水');
     let html = state.liveAsk
       ? `<div class="msg user"><div class="msg-role">&gt; 用户</div><div class="bubble">${esc(state.liveAsk)}</div></div>`
-      : '<div class="empty">等待提问 · 输入消息后开始单次对话</div>';
+      : '<div class="empty">等待提问 · 试试「北京今天天气怎么样？」</div>';
     if (state.liveAnswer) {
       html += `<div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">
         <div class="answer-text" id="liveAnswerText">${esc(state.liveAnswer)}</div>
@@ -831,7 +836,7 @@ function renderChat() {
     if (state.liveError) {
       html += `<div class="msg agent"><div class="msg-role">ERROR</div><div class="bubble"><div class="chat-error">${esc(state.liveError)}</div></div></div>`;
     }
-    html += '<div class="chat-divider">// 单次聊天 · 无历史上下文 · 不保留会话状态</div>';
+    html += '<div class="chat-divider">// 工具调用模式 · 可查询城市天气 · 无历史上下文 · 不保留会话状态</div>';
     box.innerHTML = html;
   } else {
     const finished = state.idx >= EVENTS.length;
@@ -841,7 +846,7 @@ function renderChat() {
         <div>${esc(s.agentText)}</div>${skeleton}
         <div class="chat-status ${answered ? 'done' : ''}"><span class="dot"></span><span>${answered ? '已生成回答 · 右侧查看完整执行流水' : '思考中 · 右侧查看执行流水'}</span></div>
       </div></div>
-      <div class="chat-divider">// 演示会话 · 输入消息可切换至真实单次对话</div>`;
+      <div class="chat-divider">// 演示会话 · 输入消息可切换至真实工具调用</div>`;
   }
   if (box.scrollHeight) box.scrollTop = box.scrollHeight;
 }
@@ -1033,6 +1038,8 @@ function upsertLiveEvent(seq, ev) {
   EVENTS[i] = ev;
   LIVE_SESSION.events = EVENTS;
   MAX_OFF = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.off + e.dur));
+  TOTAL_LOOPS = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.loop));
+  if (ev.active && ev.kind === 'llm') state.liveReasoning = '';
   if (i < state.idx) {
     state.selectedEvent = Math.min(state.selectedEvent, state.idx - 1);
     recomputeStats();
@@ -1058,7 +1065,7 @@ async function sendChat() {
     live: true, busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '',
     controller: new AbortController()
   });
-  $('metaTask').textContent = '单次聊天（DeepSeek）';
+  $('metaTask').textContent = '天气工具调用（DeepSeek）';
   $('metaSessionId').textContent = LIVE_SESSION.sessionId;
   $('chatInput').value = '';
   $('feed').innerHTML = '';
@@ -1075,31 +1082,43 @@ async function sendChat() {
     if (!data) return;
     let msg;
     try { msg = JSON.parse(data); } catch (_) { return; }
+    const lastLlm = () => {
+      for (let k = EVENTS.length - 1; k >= 0; k--) {
+        if (EVENTS[k] && EVENTS[k].kind === 'llm') return { i: k, ev: EVENTS[k] };
+      }
+      return null;
+    };
     if (type === 'span') upsertLiveEvent(msg.seq, msg.event);
     else if (type === 'delta') {
       state.liveAnswer += msg.content;
       const el = $('liveAnswerText');
       if (el) { el.textContent = state.liveAnswer; $('chatBody').scrollTop = $('chatBody').scrollHeight; }
       else renderChat();
-      const llm = EVENTS[2];
-      if (llm && llm.payload) {
-        llm.payload.output = state.liveAnswer;
+      const cur = lastLlm();
+      if (cur && cur.ev.payload) {
+        cur.ev.payload.output = state.liveAnswer;
         const now = Date.now();
-        if (state.selectedEvent === 2 && now - state.lastDetailPaint > 240) {
+        if (state.selectedEvent === cur.i && now - state.lastDetailPaint > 240) {
           state.lastDetailPaint = now;
           renderDetail();
         }
       }
     } else if (type === 'reasoning') {
       state.liveReasoning += msg.content;
-      const llm = EVENTS[2];
-      if (llm && llm.span) {
-        llm.span.think = state.liveReasoning;
-        if (state.selectedEvent === 2) renderDetail();
+      const cur = lastLlm();
+      if (cur && cur.ev.span) {
+        cur.ev.span.think = state.liveReasoning;
+        if (state.selectedEvent === cur.i) renderDetail();
       }
+      renderChat();
+    } else if (type === 'reset') {
+      state.liveAnswer = '';
+      const cur = lastLlm();
+      if (cur && cur.ev.payload) cur.ev.payload.output = '';
       renderChat();
     } else if (type === 'done') {
       state.liveError = '';
+      if (msg.loops) TOTAL_LOOPS = Math.max(TOTAL_LOOPS, msg.loops);
       render();
     } else if (type === 'error') {
       state.liveError = msg.message || '调用失败';
@@ -1157,8 +1176,8 @@ function loadSession(i) {
   Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null, ioExpanded:{}});
   $('metaTask').textContent = s.task;
   $('metaSessionId').textContent = s.sessionId;
-  $('metaChannel').textContent = s.live ? 'agent / deepseek' : 'agent / trace';
-  $('chatHint').textContent = s.live ? 'SESSION // 单次聊天' : 'SESSION // DEMO TRACE';
+  $('metaChannel').textContent = s.live ? 'agent / deepseek + tools' : 'agent / trace';
+  $('chatHint').textContent = s.live ? 'SESSION // 工具调用' : 'SESSION // DEMO TRACE';
   $('feed').innerHTML = '';
   $('timeline').innerHTML = '';
   updateSend();

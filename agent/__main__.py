@@ -1,31 +1,42 @@
-"""终端单次聊天：python -m agent "你的问题" """
+"""终端单次对话：python -m agent "北京今天天气怎么样" """
 from __future__ import annotations
 
 import argparse
 import asyncio
 
-from .config import get_settings
-from .deepseek import DeepSeekClient, DeepSeekError
-from .trace import estimate_cost
+from .runner import run_agent
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description="DeepSeek 单次聊天 Agent（无历史、无工具）")
+    parser = argparse.ArgumentParser(description="DeepSeek 单次对话 Agent（支持天气查询工具调用）")
     parser.add_argument("message", help="要发送的单条消息")
     args = parser.parse_args()
 
-    s = get_settings()
-    try:
-        result = await DeepSeekClient(s).chat(args.message)
-    except DeepSeekError as exc:
-        print(f"[ERROR] {exc}")
-        raise SystemExit(1) from None
-    cost = estimate_cost(s, result["usage"])
-    print(result["answer"])
-    usage = result["usage"]
+    parts: list[str] = []
+    meta: dict = {}
+    async for kind, data in run_agent(args.message):
+        if kind == "delta":
+            parts.append(data["content"])
+        elif kind == "reset":
+            parts = []
+        elif kind == "span":
+            ev = data["event"]
+            if ev["kind"] == "tool":
+                print(f"[TOOL] {ev['tool']} · {ev['title']}")
+        elif kind == "done":
+            meta = data
+        elif kind == "error":
+            print(f"\n[ERROR] {data['message']}")
+            raise SystemExit(1)
+
+    print("".join(parts))
+    usage = meta.get("usage") or {}
     print(
-        f"\n--- model={result['model']} prompt={usage.get('prompt_tokens', 0)} "
-        f"completion={usage.get('completion_tokens', 0)} cost≈¥{cost:.6f} ---"
+        f"\n--- model={meta.get('model', '')} loops={meta.get('loops', 0)} "
+        f"tools={','.join(meta.get('tools') or []) or '-'} "
+        f"prompt={usage.get('prompt_tokens', 0)} "
+        f"completion={usage.get('completion_tokens', 0)} "
+        f"cost≈¥{float(meta.get('cost_cny') or 0):.6f} ---"
     )
 
 
