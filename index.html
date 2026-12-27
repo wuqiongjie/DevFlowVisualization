@@ -251,19 +251,9 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 }
 .ac-title { font-size: 12px; font-weight: 700; color: var(--text); letter-spacing: .03em; white-space: nowrap; }
 .ac-time { margin-left: auto; font: 10px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ac-body { padding: 8px 10px; }
-.cur-step {
-  display: grid; grid-template-columns: 8px 32px minmax(0, 1fr) auto; gap: 7px; align-items: center;
-  padding: 5px 7px; border: 1px solid var(--border); border-left: 2px solid var(--st-color);
-  background: var(--canvas); cursor: pointer; font-size: 11px;
-}
-.cur-step:hover { background: var(--surface-2); border-color: var(--st-color); border-left-width: 2px; }
-.cur-step-led { width: 7px; height: 7px; background: var(--st-color); }
-.cur-step.run .cur-step-led { animation: blink .8s steps(1) infinite; }
-.st-code { font: 700 9px/1.6 var(--font-mono); text-align: center; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text-2); }
-.st-name { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.st-dur { font: 10px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
-.st-dur.run { color: var(--st-color); font-weight: 700; animation: blink .8s steps(1) infinite; }
+.ac-think-wrap { padding: 10px 11px 0; }
+.ac-think-wrap .ac-think { margin-top: 0; }
+.ac-think-wrap + .ac-pad { padding-top: 8px; }
 
 .ac-think {
   margin-top: 8px; border: 1px solid var(--border); border-left: 3px solid var(--steel);
@@ -291,21 +281,6 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 }
 .ac-foot b { color: var(--text-2); font-weight: 600; }
 .ac-foot .cost b { color: var(--accent); }
-
-.reply-card {
-  margin-top: 8px; background: linear-gradient(180deg, #202326 0, #1b1d1f 100%);
-  border: 1px solid var(--border-strong); border-left: 3px solid var(--border-strong);
-  border-radius: var(--r-sm); overflow: hidden;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
-}
-.rc-head {
-  display: flex; align-items: center; gap: 6px; padding: 6px 10px;
-  background: rgba(0,0,0,.22); border-bottom: 1px solid var(--border);
-  font: 700 10px var(--font-mono); letter-spacing: .1em; color: var(--text-3);
-}
-.rc-head i { width: 6px; height: 6px; background: var(--text-3); }
-.rc-think-wrap { padding: 8px 10px 0; }
-.rc-think-wrap + .ac-pad { padding-top: 8px; }
 
 .skeleton { display: flex; flex-direction: column; gap: 7px; margin-top: 10px; }
 .sk-line { height: 7px; background: linear-gradient(90deg, var(--surface-2) 25%, var(--subtle) 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: skMove 1.4s linear infinite; }
@@ -805,26 +780,6 @@ function renderChat() {
       ${SUGGESTIONS.map(s => `<button type="button" class="sug-btn" data-q="${esc(s.q)}"><span class="sug-tag ${s.cls}">${s.tag}</span><span>${esc(s.q)}</span><span class="sug-arrow">→</span></button>`).join('')}
     </div>`;
   } else {
-    let curStep = null;
-    for (let i = state.idx - 1; i >= 0; i--) {
-      const ev = EVENTS[i];
-      if (!ev || ev.kind === 'user') continue;
-      let code = 'CTX';
-      if (ev.kind === 'tool') code = isMcpEvent(ev) ? 'MCP' : 'TLS';
-      else if (ev.kind === 'llm') code = 'LLM';
-      else if (ev.kind === 'answer') code = 'OUT';
-      else if (ev.node === 'tool:mcp') code = 'MCP';
-      curStep = { i, ev, code };
-      break;
-    }
-    const curRunning = !!(curStep && st.busy);
-    const stepsHtml = curStep
-      ? `<div class="cur-step ${curRunning ? 'run' : ''}" data-ev="${curStep.i}" title="${esc(curStep.ev.title)} · 点击定位 Span">
-          <span class="cur-step-led"></span>
-          <span class="st-code">${curStep.code}</span>
-          <span class="st-name">${esc(curStep.ev.title)}</span>
-          <span class="st-dur ${curRunning && curStep.ev.active ? 'run' : ''}">${curStep.ev.active && st.busy ? '执行中' : fmtDur(curStep.ev.dur)}</span>
-        </div>` : '';
     const thinkHtml = state.liveReasoning
       ? `<div class="ac-think">
           <button type="button" class="ac-think-head" data-act="think"><span>${state.thinkExpanded ? '▾' : '▸'} REASONING // 思考过程</span><span class="cnt" id="liveThinkCnt">${state.liveReasoning.length} 字</span></button>
@@ -857,8 +812,8 @@ function renderChat() {
     const timeStr = fmtDur(Math.round(elapsedMs));
 
     html += `<div class="msg agent">
-      <div class="msg-role">AGENT <i style="background:var(--${st.tone})"></i><span style="font-weight:400;letter-spacing:.06em">// 执行状态</span></div>
-      <div class="acard status-card tone-${st.tone} ${st.busy ? 'is-busy' : ''}">
+      <div class="msg-role">AGENT <i style="background:var(--${st.tone})"></i><span style="font-weight:400;letter-spacing:.06em">// 回复</span></div>
+      <div class="acard tone-${st.tone} ${st.busy ? 'is-busy' : ''}">
         <div class="ac-hazard"></div>
         <div class="ac-head">
           <span class="ac-led ${st.led}"></span>
@@ -866,11 +821,7 @@ function renderChat() {
           <span class="ac-title" id="acTitle">${st.title}</span>
           <span class="ac-time" id="acTime">${timeStr}</span>
         </div>
-        ${stepsHtml ? `<div class="ac-body">${stepsHtml}</div>` : ''}
-      </div>
-      <div class="reply-card">
-        <div class="rc-head"><i></i>RESPONSE // 生成内容</div>
-        ${thinkHtml ? `<div class="rc-think-wrap">${thinkHtml}</div>` : ''}
+        ${thinkHtml ? `<div class="ac-think-wrap">${thinkHtml}</div>` : ''}
         ${contentHtml}
         <div class="ac-foot">
           <span>LOOP <b>${curLoop}</b></span>
@@ -900,13 +851,6 @@ function renderChat() {
       $('chatInput').value = btn.dataset.q || '';
       updateSend();
       $('chatInput').focus();
-    });
-  });
-  box.querySelectorAll('.cur-step').forEach(row => {
-    row.addEventListener('click', () => {
-      const i = +row.dataset.ev;
-      state.selectedEvent = i;
-      renderDetail(); renderFeed(); renderTimeline();
     });
   });
   const thinkBtn = box.querySelector('[data-act="think"]');
