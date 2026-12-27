@@ -274,14 +274,15 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .stg.done { border-top-color: var(--success); color: var(--text-2); }
 .stg.cur { border-top-color: var(--st-color); color: var(--st-color); font-weight: 700; animation: blink 1s steps(1) infinite; }
 
-.ac-steps { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 6px; }
-.ac-steps-h { display: flex; justify-content: space-between; font: 9px var(--font-mono); letter-spacing: .1em; color: var(--text-3); margin-bottom: 4px; }
-.st-row {
-  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px; align-items: center;
-  padding: 3px 5px; border-left: 2px solid transparent; cursor: pointer; font-size: 11px;
+.cur-step {
+  margin-top: 8px; display: grid; grid-template-columns: 8px 32px minmax(0, 1fr) auto; gap: 7px; align-items: center;
+  padding: 5px 7px; border: 1px solid var(--border); border-left: 2px solid var(--st-color);
+  background: var(--canvas); cursor: pointer; font-size: 11px;
 }
-.st-row:hover { background: var(--surface-2); border-left-color: var(--border-strong); }
-.st-row.selected { background: var(--accent-soft); border-left-color: var(--accent); }
+.cur-step:hover { background: var(--surface-2); border-color: var(--st-color); border-left-width: 2px; }
+.cur-step-led { width: 7px; height: 7px; background: var(--st-color); }
+.cur-step.run .cur-step-led { animation: blink .8s steps(1) infinite; }
+.cur-step:not(.run) .cur-step-led { background: var(--success); }
 .st-code { font: 700 9px/1.6 var(--font-mono); text-align: center; border: 1px solid var(--border-strong); color: var(--text-3); }
 .st-code.c-mcp { color: var(--steel); border-color: var(--steel); background: var(--steel-soft); }
 .st-code.c-llm { color: #16181a; border-color: var(--accent); background: var(--accent); }
@@ -290,7 +291,6 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .st-name { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-dur { font: 10px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .st-dur.run { color: var(--st-color); font-weight: 700; animation: blink .8s steps(1) infinite; }
-.ac-steps-more { font: 9px var(--font-mono); color: var(--text-3); padding: 2px 5px 0; }
 
 .ac-think {
   margin-top: 8px; border: 1px solid var(--border); border-left: 3px solid var(--steel);
@@ -855,8 +855,8 @@ function renderChat() {
       const cls = (st.stage >= 4 || i < st.stage) ? 'done' : (i === st.stage ? (st.busy ? 'cur' : 'done') : '');
       return `<div class="stg ${cls}">${lb}</div>`;
     }).join('');
-    const allSteps = [];
-    for (let i = 0; i < state.idx; i++) {
+    let curStep = null;
+    for (let i = state.idx - 1; i >= 0; i--) {
       const ev = EVENTS[i];
       if (!ev || ev.kind === 'user') continue;
       let code = 'CTX', cc = '';
@@ -864,18 +864,16 @@ function renderChat() {
       else if (ev.kind === 'llm') { code = 'LLM'; cc = 'c-llm'; }
       else if (ev.kind === 'answer') { code = 'OUT'; cc = 'c-out'; }
       else if (ev.node === 'tool:mcp') { code = 'MCP'; cc = 'c-mcp'; }
-      allSteps.push({ i, ev, code, cc });
+      curStep = { i, ev, code, cc };
+      break;
     }
-    const tailSteps = allSteps.slice(-6);
-    const stepsHtml = allSteps.length
-      ? `<div class="ac-steps">
-          <div class="ac-steps-h"><span>EXEC TRACE // 执行轨迹</span><span>点击查看 Span ↗</span></div>
-          ${allSteps.length > 6 ? `<div class="ac-steps-more">… 已折叠前 ${allSteps.length - 6} 步（完整记录见执行流水）</div>` : ''}
-          ${tailSteps.map(s => `<div class="st-row ${state.selectedEvent === s.i ? 'selected' : ''}" data-ev="${s.i}" title="${esc(s.ev.title)}">
-            <span class="st-code ${s.cc}">${s.code}</span>
-            <span class="st-name">${esc(s.ev.title)}</span>
-            <span class="st-dur ${s.ev.active ? 'run' : ''}">${s.ev.active ? '执行中' : fmtDur(s.ev.dur)}</span>
-          </div>`).join('')}
+    const curRunning = !!(curStep && curStep.ev.active && (state.busy || state.idx < EVENTS.length));
+    const stepsHtml = curStep
+      ? `<div class="cur-step ${curRunning ? 'run' : ''}" data-ev="${curStep.i}" title="${esc(curStep.ev.title)} · 点击定位 Span">
+          <span class="cur-step-led"></span>
+          <span class="st-code ${curStep.cc}">${curStep.code}</span>
+          <span class="st-name">${esc(curStep.ev.title)}</span>
+          <span class="st-dur ${curRunning ? 'run' : ''}">${curRunning ? '执行中' : fmtDur(curStep.ev.dur)}</span>
         </div>` : '';
     const thinkHtml = state.liveReasoning
       ? `<div class="ac-think">
@@ -954,11 +952,10 @@ function renderChat() {
       $('chatInput').focus();
     });
   });
-  box.querySelectorAll('.st-row').forEach(row => {
+  box.querySelectorAll('.cur-step').forEach(row => {
     row.addEventListener('click', () => {
       const i = +row.dataset.ev;
       state.selectedEvent = i;
-      box.querySelectorAll('.st-row').forEach(r => r.classList.toggle('selected', +r.dataset.ev === i));
       renderDetail(); renderFeed(); renderTimeline();
     });
   });
