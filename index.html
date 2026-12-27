@@ -717,7 +717,7 @@ function phaseFromEvent(ev) {
     if (ev.title && ev.title.indexOf('回填') !== -1) return { phase: 'context_merge', round: round + 1 };
     return { phase: 'preparing', round };
   }
-  if (ev.kind === 'llm') return { phase: ev.active ? 'thinking' : 'generating', round };
+  if (ev.kind === 'llm') return { phase: 'thinking', round };
   if (ev.kind === 'answer') return { phase: 'done', round };
   return { phase: 'thinking', round };
 }
@@ -780,13 +780,15 @@ function renderChat() {
       ${SUGGESTIONS.map(s => `<button type="button" class="sug-btn" data-q="${esc(s.q)}"><span class="sug-tag ${s.cls}">${s.tag}</span><span>${esc(s.q)}</span><span class="sug-arrow">→</span></button>`).join('')}
     </div>`;
   } else {
-    const thinkHtml = state.liveReasoning
+    // 重放推进中（非实时流式且未到最后一个事件）只展示骨架与状态流转，回复正文与思考过程留到最终完成时再显示
+    const stepping = !state.busy && state.idx < EVENTS.length;
+    const thinkHtml = (!stepping && state.liveReasoning)
       ? `<div class="ac-think">
           <button type="button" class="ac-think-head" data-act="think"><span>${state.thinkExpanded ? '▾' : '▸'} REASONING // 思考过程</span><span class="cnt" id="liveThinkCnt">${state.liveReasoning.length} 字</span></button>
           <div class="ac-think-body ${state.thinkExpanded ? '' : 'collapsed'}" id="liveThinkBody">${esc(state.liveReasoning)}</div>
         </div>` : '';
     let contentHtml = '';
-    const showAnswer = state.liveAnswer && (state.busy || state.idx >= EVENTS.length || st.key === 'generating');
+    const showAnswer = !stepping && state.liveAnswer && (state.busy || state.idx >= EVENTS.length || st.key === 'generating');
     if (showAnswer) {
       const cur = st.key === 'generating' ? '<span class="type-cursor">▋</span>' : '';
       contentHtml += `<div class="ac-pad"><div class="ac-answer md" id="liveAnswerBody">${renderMarkdown(state.liveAnswer)}${cur}</div></div>`;
