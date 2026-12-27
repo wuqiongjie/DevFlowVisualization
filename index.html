@@ -404,7 +404,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
       <div class="panel-head"><span class="panel-idx">01</span>会话终端 <span class="hint" id="chatHint">SESSION // 工具调用</span></div>
       <div class="chat-meta">
         <div class="chat-meta-title">SESSION PARAMS</div>
-        <div class="chat-meta-row"><span>任务</span><span id="metaTask">天气工具调用（DeepSeek）</span></div>
+        <div class="chat-meta-row"><span>任务</span><span id="metaTask">天气 + MCP 工具调用（DeepSeek）</span></div>
         <div class="chat-meta-row"><span>会话 ID</span><span id="metaSessionId">live_tool_call</span></div>
         <div class="chat-meta-row"><span>通道</span><span id="metaChannel">agent / deepseek + tools</span></div>
       </div>
@@ -456,7 +456,8 @@ const NAMES = {
   'user': '用户', 'memory': '长期记忆', 'skill': '技能', 'context': '上下文',
   'llm': '大模型', 'permission': '权限', 'answer': '回答',
   'tool:db': '数据库', 'tool:resume': '简历检索', 'tool:sandbox': '沙箱',
-  'tool:mcp': 'MCP', 'tool:mail': '邮件', 'tool:weather': '天气查询', 'tool:other': '其他工具'
+  'tool:mcp': 'MCP', 'tool:mail': '邮件', 'tool:weather': '天气查询', 'tool:other': '其他工具',
+  'tool:fs': '文件系统', 'tool:fetch': '网页抓取'
 };
 const KIND_CODE = {
   'user': ['USR', ''], 'memory': ['MEM', 'k-mem'], 'skill': ['SKL', 'k-skill'],
@@ -465,7 +466,7 @@ const KIND_CODE = {
 };
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8000';
 const LIVE_SESSION = {
-  id: 'LIVE', label: 'LIVE · 天气工具调用', task: '天气工具调用（DeepSeek）',
+  id: 'LIVE', label: 'LIVE · 工具调用', task: '天气 + MCP 工具调用（DeepSeek）',
   sessionId: 'live_tool_call', events: []
 };
 
@@ -520,12 +521,12 @@ function renderChat() {
   const statusText = state.liveError
     ? '调用失败 · 右侧查看错误事件'
     : (busy
-      ? (toolBusy ? '调用天气工具中 · 右侧查看执行流水'
+      ? (toolBusy ? '调用工具中 · 右侧查看执行流水'
         : (state.liveReasoning ? '生成中 · 思维链输出中…' : '生成中 · 右侧查看执行流水'))
       : '已生成回答 · 右侧查看执行流水');
   let html = state.liveAsk
     ? `<div class="msg user"><div class="msg-role">&gt; 用户</div><div class="bubble">${esc(state.liveAsk)}</div></div>`
-    : '<div class="empty">等待提问 · 试试「北京今天天气怎么样？」</div>';
+    : '<div class="empty">等待提问 · 试试「北京天气」或「读取 README.md 介绍项目」</div>';
   if (state.liveAnswer) {
     html += `<div class="msg agent"><div class="msg-role">AGENT</div><div class="bubble">
       <div class="answer-text" id="liveAnswerText">${esc(state.liveAnswer)}</div>
@@ -538,7 +539,7 @@ function renderChat() {
   if (state.liveError) {
     html += `<div class="msg agent"><div class="msg-role">ERROR</div><div class="bubble"><div class="chat-error">${esc(state.liveError)}</div></div></div>`;
   }
-  html += '<div class="chat-divider">// 工具调用模式 · 可查询城市天气 · 无历史上下文 · 不保留会话状态</div>';
+  html += '<div class="chat-divider">// 工具调用模式 · 可查天气、只读项目文件、抓取网页 · 无历史上下文</div>';
   box.innerHTML = html;
   if (box.scrollHeight) box.scrollTop = box.scrollHeight;
 }
@@ -569,7 +570,7 @@ function renderFeed() {
       <span class="feed-time">${fmtTime(ev.off)}</span>
       <span class="feed-kind ${kindClass}">${code}</span>
       <div class="feed-body"><div class="feed-title">${esc(ev.title)}</div>
-      <div class="feed-meta">${NAMES[ev.node]} · 第 ${ev.loop} 圈</div></div>
+      <div class="feed-meta">${(NAMES[ev.node] || ev.node)} · 第 ${ev.loop} 圈</div></div>
       <span class="feed-dur">${fmtDur(ev.dur)}</span></div>`;
   }).join('');
   if (!state.filterNode) feed.scrollTop = feed.scrollHeight;
@@ -604,7 +605,7 @@ function renderTimeline() {
     const left = (ev.off * scale).toFixed(2);
     const width = Math.max((ev.dur * scale).toFixed(2), 0.8);
     return `<div class="tl-row ${state.selectedEvent === i ? 'selected' : ''}" data-i="${i}" tabindex="0" role="button">
-      <span class="tl-name" title="${esc(ev.title)}">${NAMES[ev.node]}</span>
+      <span class="tl-name" title="${esc(ev.title)}">${(NAMES[ev.node] || ev.node)}</span>
       <div class="tl-track"><div class="tl-bar ${ev.kind}" style="left:${left}%;width:${width}%"></div></div>
       <span class="tl-dur">${fmtDur(ev.dur)}</span></div>`;
   }).join('');
@@ -649,9 +650,9 @@ function renderDetail() {
     return;
   }
   const status = ev.error ? '执行失败' : (ev.active ? '执行中' : '已完成');
-  $('detailKind').textContent = NAMES[ev.node] + ' · ' + status;
+  $('detailKind').textContent = (NAMES[ev.node] || ev.node) + ' · ' + status;
   let html = `<div class="detail-head"><i class="detail-led ${ev.active ? 'active' : ''}"></i>
-      <span class="detail-title">${NAMES[ev.node]}</span>
+      <span class="detail-title">${(NAMES[ev.node] || ev.node)}</span>
       <span class="status-tag ${ev.error ? 'error' : (ev.active ? 'active' : '')}">${status}</span></div>
     <div class="detail-sub">#${String(i + 1).padStart(2, '0')} · ${esc(ev.title)}</div>
     <div class="detail-desc">${esc(ev.desc)}</div>`;
@@ -754,7 +755,7 @@ async function sendChat() {
     busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '',
     controller: new AbortController()
   });
-  $('metaTask').textContent = '天气工具调用（DeepSeek）';
+  $('metaTask').textContent = LIVE_SESSION.task;
   $('metaSessionId').textContent = LIVE_SESSION.sessionId;
   $('chatInput').value = '';
   $('feed').innerHTML = '';

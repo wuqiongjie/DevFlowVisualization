@@ -7,10 +7,11 @@ from typing import Any, AsyncIterator
 
 from .config import get_settings
 from .deepseek import DeepSeekClient, DeepSeekError
+from .mcp_client import MCPManager
 from .tools import TOOL_LABELS, TOOL_NODES, TOOL_SCHEMAS, call_tool
 from .trace import build_llm_span, clip, estimate_cost, make_event, truncate
 
-MAX_TOOL_ROUNDS = 2
+MAX_TOOL_ROUNDS = 5
 
 
 def _visible_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -37,18 +38,25 @@ def _visible_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _llm_payload(
-    client: DeepSeekClient, messages: list[dict[str, Any]], stream: bool
+    client: DeepSeekClient,
+    messages: list[dict[str, Any]],
+    stream: bool,
+    tools: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    body = client.payload(messages, stream=stream, tools=TOOL_SCHEMAS)
+    body = client.payload(messages, stream=stream, tools=tools)
     body["messages"] = _visible_messages(body["messages"])
     return body
 
 
-async def run_agent(message: str) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+async def run_agent(
+    message: str, mcp: MCPManager | None = None
+) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """逐条 yield (sse_type, data)，SSE、非流式接口与 CLI 共用同一套轨迹。"""
     started = time.perf_counter()
     s = get_settings()
     client = DeepSeekClient(s)
+    mcp_tools = mcp.schemas if mcp else []
+    all_schemas = [*TOOL_SCHEMAS, *mcp_tools]
     messages: list[dict[str, Any]] = [{"role": "user", "content": message}]
     seq = 0
     last_off = -1.0
@@ -115,7 +123,7 @@ async def run_agent(message: str) -> AsyncIterator[tuple[str, dict[str, Any]]]:
             title=title, desc=desc, off=off, dur=dur,
             span=build_llm_span(s, usage=usage, cost=cost, reasoning=reasoning),
             payload={
-                "input": _llm_payload(client, messages, stream=True),
+                "input": _llm_payload(client, messages, stream=True, tools=all_schemas),
                 "output": output,
             },
             error=bool(error_desc), error_desc=error_desc, active=active,
@@ -126,7 +134,7 @@ async def run_agent(message: str) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     yield ("span", {"seq": next_seq(), "event": make_event(
         seq, node="user", kind="user",
         title=f"用户提问 · {truncate(message)}",
-        desc="输入一条自然语言任务，启动单次对话（携带天气查询工具）。",
+        desc="输入一条自然语言任务，启动单次对话（支持天气与 MCP 工具调用）。",
         off=off0, dur=elapsed() - off0,
         payload={"input": clip(message), "output": f"已入队 1 条 user 消息（{len(message)} 字符）。"},
     )})
@@ -135,14 +143,40 @@ async def run_agent(message: str) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     off1 = elapsed()
     yield ("span", {"seq": next_seq(), "event": make_event(
         seq, node="context", kind="context",
-        title="组装上下文 · 1 条 user 消息 + 1 个工具",
-        desc="仅携带当前消息与工具声明（get_weather），请求间不保留会话状态。",
+        title=f"组装上下文 · 1 条 user 消息 + {len(all_schemas)} 个工具",
+        desc=f"仅携带当前消息与工具声明（get_weather + {len(mcp_tools)} 个 MCP 工具），请求间不保留会话状态。",
         off=off1, dur=elapsed() - off1, ctx="1 条消息",
         payload={
-            "input": {"messages": _visible_messages(messages), "tools": TOOL_SCHEMAS},
-            "output": "上下文就绪：1 条 user 消息，已注册 get_weather 天气查询工具；无历史、无记忆。",
+            "input": {"messages": _visible_messages(messages), "tools": all_schemas},
+            "output": (
+                f"上下文就绪：1 条 user 消息，已注册 get_weather 及 "
+                f"{len(mcp_tools)} 个 MCP 工具（{', '.join(mcp.tool_names) if mcp else ''}）；无历史、无记忆。"
+            ),
         },
     )})
+
+    # 03 MCP 握手与工具发现快照（来自服务启动阶段的 initialize + tools/list）
+    if mcp is not None and (mcp.init_reports or mcp.startup_errors):
+        off_m = elapsed()
+        ok_names = [r["server_key"] for r in mcp.init_reports]
+        yield ("span", {"seq": next_seq(), "event": make_event(
+            seq, node="tool:mcp", kind="context",
+            title=f"MCP 服务连接 · {len(ok_names)} 个已连接 / {len(mcp.tool_names)} 个工具可用",
+            desc="通过 stdio 完成 MCP initialize 握手与 tools/list 发现；Filesystem 已按只读白名单过滤写工具。",
+            off=off_m, dur=elapsed() - off_m, tool="MCP / initialize + tools/list",
+            error=bool(mcp.startup_errors) and not mcp.init_reports,
+            payload={
+                "input": {
+                    "jsonrpc": "2.0",
+                    "methods": ["initialize", "tools/list"],
+                    "servers": [r["command"] for r in mcp.init_reports],
+                },
+                "output": clip(json.dumps(
+                    {"connected": mcp.init_reports, "errors": mcp.startup_errors},
+                    ensure_ascii=False, indent=2,
+                )),
+            },
+        )})
 
     answer = ""
     reasoning = ""
@@ -165,7 +199,7 @@ async def run_agent(message: str) -> AsyncIterator[tuple[str, dict[str, Any]]]:
         round_usage: dict[str, Any] = {}
         round_model = model
         try:
-            async for item in client.stream_chat(messages, tools=TOOL_SCHEMAS):
+            async for item in client.stream_chat(messages, tools=all_schemas):
                 if item["type"] == "delta":
                     parts.append(item["content"])
                     yield ("delta", {"content": item["content"]})
@@ -228,20 +262,53 @@ async def run_agent(message: str) -> AsyncIterator[tuple[str, dict[str, Any]]]:
                 name, arguments, call_id = call["name"], call["arguments"], call["id"]
                 tool_names.append(name)
                 off_tool = elapsed()
-                result = await call_tool(name, arguments, s)
+                mcp_route = mcp.mcp_route(name) if mcp else None
+
+                if mcp_route is not None and mcp is not None:
+                    server_key, mcp_tool = mcp_route
+                    result = await mcp.call_tool(name, arguments)
+                    node = mcp.tool_nodes.get(name, "tool:mcp")
+                    label = mcp.tool_labels.get(name, name)
+                    arg_key = mcp.tool_arg_keys.get(name, "")
+                    brief = str(arguments.get(arg_key) or "") if arg_key else ""
+                    title_prefix = mcp.tool_titles.get(name, f"MCP {mcp_tool}")
+                    title = f"{title_prefix} · {truncate(brief, 36)}" if brief else title_prefix
+                    desc = (
+                        f"通过 stdio 向 {server_key} 发起 tools/call（{mcp_tool}），"
+                        + ("执行成功。" if result.get("ok") else str(result.get("error", "执行失败")))
+                    )
+                    input_payload: dict[str, Any] = {
+                        "jsonrpc": "2.0", "method": "tools/call",
+                        "params": {"name": mcp_tool, "arguments": arguments},
+                    }
+                elif name == "get_weather":
+                    result = await call_tool(name, arguments, s)
+                    node, label = TOOL_NODES[name], TOOL_LABELS[name]
+                    city = arguments.get("city", "") if isinstance(arguments, dict) else ""
+                    title = f"天气查询 · {city or '参数缺失'}"
+                    desc = f"调用 {label}({json.dumps(arguments, ensure_ascii=False)})，" + (
+                        "返回实况与未来 3 天预报。" if result.get("ok") else str(result.get("error", "执行失败"))
+                    )
+                    input_payload = {"name": name, "arguments": arguments}
+                else:
+                    result = await call_tool(name, arguments, s)
+                    node, label = "tool:other", name
+                    title = f"工具调用 · {name}"
+                    desc = f"未知或不可用工具：{name}"
+                    input_payload = {"name": name, "arguments": arguments}
+
                 results.append({"tool_call_id": call_id, "name": name, "result": result})
-                city = arguments.get("city", "") if isinstance(arguments, dict) else ""
                 ok = bool(result.get("ok"))
+                if not ok:
+                    title += "（失败）"
                 yield ("span", {"seq": next_seq(), "event": make_event(
-                    seq, node=TOOL_NODES.get(name, "tool:other"), kind="tool", loop=round_no,
-                    title=f"天气查询 · {city or '参数缺失'}" + ("" if ok else "（失败）"),
-                    desc=f"调用 {TOOL_LABELS.get(name, name)}({json.dumps(arguments, ensure_ascii=False)})，"
-                         + ("返回实况与未来 3 天预报。" if ok else str(result.get("error", "执行失败"))),
+                    seq, node=node, kind="tool", loop=round_no,
+                    title=title, desc=desc,
                     off=off_tool, dur=elapsed() - off_tool,
-                    tool=TOOL_LABELS.get(name, name),
+                    tool=label,
                     error=not ok, error_desc=None if ok else str(result.get("error", "")),
                     payload={
-                        "input": {"name": name, "arguments": arguments},
+                        "input": input_payload,
                         "output": clip(json.dumps(result, ensure_ascii=False, indent=2)),
                     },
                 )})

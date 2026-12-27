@@ -2,13 +2,14 @@
 
 Agent 执行流程可视化站点 + Python 单次对话 Agent。左侧会话终端输入一条消息，右侧以统一 Span/Event 模型实时展示真实执行流水、时间线与 Span 详情。
 
-当前真实 Agent 为**单次对话 + 天气工具调用**：只发送当前一条 user 消息，无历史上下文、无记忆；模型可通过 OpenAI 函数调用协议调用 `get_weather` 获取指定城市的天气实况与未来 3 天预报，再基于工具结果生成回答，并通过 SSE 流式返回执行轨迹、回答与真实 token 用量。
+当前真实 Agent 为**单次对话 + 天气与 MCP 工具调用**：只发送当前一条 user 消息，无历史上下文、无记忆；模型可通过 OpenAI 函数调用协议调用内置 `get_weather`（天气实况与未来 3 天预报）以及通过 MCP stdio 接入的 Filesystem（只读）与 Fetch 工具，再基于工具结果生成回答，并通过 SSE 流式返回执行轨迹、回答与真实 token 用量。
 
 Span 详情检查器除模型、token、费用、耗时外，还展示每个事件的 **INPUT / OUTPUT 载荷**（可展开、复制）：LLM 节点列出实际发给 DeepSeek 的请求体（model、messages、tools、thinking、stream）与决策/回答文本，工具/上下文等节点列出对应入参与返回内容；流式回答过程中 OUTPUT 随增量实时刷新。
 
 ## 环境要求
 
-- Python 3.10+
+- Python 3.11+（MCP Python SDK 2.x 要求）
+- Node.js 与 `npx`（用于拉起官方 Filesystem MCP Server；Fetch MCP Server 随 pip 依赖安装，无需 uvx）
 - DeepSeek API Key（[控制台](https://platform.deepseek.com/) 创建）
 
 ## 快速启动
@@ -37,16 +38,32 @@ python -m uvicorn agent.server:app --reload
 | 工具名 | `get_weather(city: string)`，向模型声明为 OpenAI function calling schema |
 | 数据源 | Open-Meteo 地理编码 + 预报接口，免费、无需额外密钥（需可访问外网） |
 | 返回内容 | 城市与行政区、时区、观测时间、当前天气现象/气温/体感温度/湿度/风速，以及未来 3 天天气现象、最高/最低温与降水概率 |
-| 轨迹展示 | 工具事件 `node=tool:weather`、`kind=tool`，INPUT 为模型给出的城市参数，OUTPUT 为结构化天气 JSON；结果回填后进入第 2 圈推理 |
-| 边界 | 最多 2 轮工具调用；城市查不到或接口失败时返回 `ok=false`，由模型向用户解释，不会中断整个请求 |
+| 轨迹展示 | 工具事件 `node=tool:weather`、`kind=tool`，INPUT 为模型给出的城市参数，OUTPUT 为结构化天气 JSON；结果回填后进入下一圈推理 |
+| 边界 | 最多 5 轮工具调用（含 MCP 工具总轮数）；城市查不到或接口失败时返回 `ok=false`，由模型向用户解释，不会中断整个请求 |
+
+## MCP 工具（Filesystem 只读 + Fetch）
+
+两个 MCP Server 均作为 stdio 子进程随 FastAPI `lifespan`（或 CLI 会话）启动，常驻复用 `initialize` 握手与 `tools/list` 工具发现结果，用户提问时只发 `tools/call`。
+
+| MCP Server | 启动命令 | 暴露给模型的工具 | 说明 |
+|---|---|---|---|
+| Filesystem | `npx -y @modelcontextprotocol/server-filesystem <目录>` | `fs_read_text_file`、`fs_list_directory`、`fs_directory_tree`、`fs_search_files`、`fs_get_file_info`、`fs_list_allowed_directories` | **只读白名单**：`write_file`、`edit_file`、`move_file` 等写工具在发现阶段即被过滤；默认仅允许访问项目根目录，可用 `MCP_FS_ALLOWED_DIR` 指定 |
+| Fetch | `<python> -m mcp_server_fetch --ignore-robots-txt` | `fetch(url, max_length, start_index, ...)` | 官方 `mcp-server-fetch` 包，抓取网页并转 Markdown；带 `--ignore-robots-txt` 避免常见站点因 robots 协议拒绝抓取 |
+
+轨迹展示：
+- 服务上下文后新增 `node=tool:mcp` 的「MCP 服务连接」事件，展示握手协议版本、启动命令、工具过滤结果与失败原因；
+- 文件类工具事件 `node=tool:fs`，网页抓取 `node=tool:fetch`，INPUT 展示标准 MCP JSON-RPC `tools/call` 请求体，OUTPUT 为统一封装的工具返回；回填给模型的文本上限 12000 字符（超出自动截断标注）。
 
 ## 命令行单次对话
 
 ```bash
 python -m agent "北京今天天气怎么样？"
+python -m agent "读取 README.md 前 30 行，告诉我这个项目是做什么的"
 ```
 
-打印工具调用记录、回答及模型、圈数、工具名、输入/输出 token、估算费用。
+## 命令行输出
+
+CLI 打印工具调用记录、回答及模型、圈数、工具名、输入/输出 token、估算费用。
 
 ## 常用配置（.env）
 
@@ -58,6 +75,7 @@ python -m agent "北京今天天气怎么样？"
 | `DEEPSEEK_THINKING` | `disabled` | 设为 `enabled` 可开启思考链并在 Span 详情展示 `reasoning_content` |
 | `DEEPSEEK_REASONING_EFFORT` | `low` | 思考强度，仅思考模式开启时生效 |
 | `WEATHER_TIMEOUT` | `10` | 天气查询单次 HTTP 超时（秒） |
+| `MCP_FS_ALLOWED_DIR` | 项目根目录 | MCP Filesystem 允许访问的根目录（留空或不填则取项目根目录） |
 | `HOST` / `PORT` | `127.0.0.1` / `8000` | 服务监听地址与端口 |
 | `DEEPSEEK_PRICE_*` | `deepseek-flash` 峰谷价 | 人民币 / 百万 token 单价，可按账号协议价覆盖 |
 
@@ -81,6 +99,7 @@ agent/
   config.py          # 环境变量与 .env 读取
   deepseek.py        # DeepSeek Chat Completions 客户端（流式/非流式 + tool_calls）
   tools.py           # 天气查询工具（Open-Meteo）与 OpenAI 函数调用 schema
+  mcp_client.py      # MCP stdio 客户端管理（Filesystem 只读白名单 + Fetch，tools/list 转 function schema）
   runner.py          # 单次对话 + 工具调用执行循环与统一事件流
   trace.py           # 统一 Event/Span 构造与费用估算
   server.py          # FastAPI 路由与 SSE 服务

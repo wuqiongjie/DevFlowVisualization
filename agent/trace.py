@@ -95,7 +95,7 @@ def build_llm_span(
 ) -> dict[str, Any]:
     usage = usage or {}
     think = reasoning.strip() or (
-        "单次对话模式：未启用思考链，由模型按决策调用天气查询工具或直接回答。"
+        "单次对话模式：未启用思考链，由模型按决策调用天气 / MCP 工具或直接回答。"
         if not settings.thinking
         else "思考模式已开启，等待思维链输出…"
     )

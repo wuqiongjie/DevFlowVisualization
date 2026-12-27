@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
@@ -10,10 +11,25 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .config import ROOT, get_settings
+from .mcp_client import MCPManager
 from .runner import run_agent
 from .tools import TOOL_SCHEMAS
 
-app = FastAPI(title="Tool-Calling Agent", version="0.2.0")
+mcp_manager = MCPManager()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # MCP stdio 子进程在 lifespan 单任务内启动与销毁，所有请求共享常驻会话
+    try:
+        await mcp_manager.start()
+    except Exception as exc:
+        mcp_manager.startup_errors["manager"] = f"{type(exc).__name__}: {exc}"
+    yield
+    await mcp_manager.close()
+
+
+app = FastAPI(title="Tool-Calling Agent", version="0.3.0", lifespan=lifespan)
 # 本地开发工具：同时支持 http://127.0.0.1:8000 与直接双击打开 index.html（Origin: null）
 app.add_middleware(
     CORSMiddleware,
@@ -45,7 +61,12 @@ async def health() -> dict[str, Any]:
         "model": s.model,
         "thinking": s.thinking,
         "base_url": s.base_url,
-        "tools": [item["function"]["name"] for item in TOOL_SCHEMAS],
+        "tools": [item["function"]["name"] for item in TOOL_SCHEMAS] + mcp_manager.tool_names,
+        "mcp": {
+            "connected": [r["server_key"] for r in mcp_manager.init_reports],
+            "tool_count": len(mcp_manager.tool_names),
+            "errors": mcp_manager.startup_errors,
+        },
     }
 
 
@@ -64,7 +85,7 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
     loops = 1
     tools: list[str] = []
     error = ""
-    async for kind, data in run_agent(message):
+    async for kind, data in run_agent(message, mcp=mcp_manager):
         if kind == "span":
             spans[data["seq"]] = data["event"]
         elif kind == "delta":
@@ -100,7 +121,7 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
     message = req.message.strip()
 
     async def generator():
-        async for kind, data in run_agent(message):
+        async for kind, data in run_agent(message, mcp=mcp_manager):
             yield _sse(kind, data)
 
     return StreamingResponse(
