@@ -292,6 +292,21 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .ac-foot b { color: var(--text-2); font-weight: 600; }
 .ac-foot .cost b { color: var(--accent); }
 
+.reply-card {
+  margin-top: 8px; background: linear-gradient(180deg, #202326 0, #1b1d1f 100%);
+  border: 1px solid var(--border-strong); border-left: 3px solid var(--border-strong);
+  border-radius: var(--r-sm); overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
+}
+.rc-head {
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+  background: rgba(0,0,0,.22); border-bottom: 1px solid var(--border);
+  font: 700 10px var(--font-mono); letter-spacing: .1em; color: var(--text-3);
+}
+.rc-head i { width: 6px; height: 6px; background: var(--text-3); }
+.rc-think-wrap { padding: 8px 10px 0; }
+.rc-think-wrap + .ac-pad { padding-top: 8px; }
+
 .skeleton { display: flex; flex-direction: column; gap: 7px; margin-top: 10px; }
 .sk-line { height: 7px; background: linear-gradient(90deg, var(--surface-2) 25%, var(--subtle) 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: skMove 1.4s linear infinite; }
 @keyframes skMove { from { background-position: 200% 0; } to { background-position: -200% 0; } }
@@ -820,8 +835,8 @@ function renderChat() {
     if (showAnswer) {
       const cur = st.key === 'generating' ? '<span class="type-cursor">▋</span>' : '';
       contentHtml += `<div class="ac-pad"><div class="ac-answer md" id="liveAnswerBody">${renderMarkdown(state.liveAnswer)}${cur}</div></div>`;
-    } else if (st.busy && ['preparing', 'thinking', 'reasoning', 'tool_planning', 'context_merge'].indexOf(st.key) !== -1) {
-      contentHtml += `<div class="ac-pad" style="padding-top:2px;padding-bottom:4px"><div class="skeleton"><i class="sk-line w1"></i><i class="sk-line w2"></i><i class="sk-line w3"></i></div></div>`;
+    } else if (st.busy && !state.liveError) {
+      contentHtml += `<div class="ac-pad" style="padding-top:10px;padding-bottom:6px"><div class="skeleton" style="margin-top:0"><i class="sk-line w1"></i><i class="sk-line w2"></i><i class="sk-line w3"></i></div></div>`;
     } else if (st.key === 'done' && !state.liveError) {
       contentHtml += '<div class="ac-pad"><div class="md-p" style="color:var(--text-3)">（模型未返回文本内容）</div></div>';
     }
@@ -841,8 +856,9 @@ function renderChat() {
     }
     const timeStr = fmtDur(Math.round(elapsedMs));
 
-    html += `<div class="msg agent"><div class="msg-role">AGENT <i style="background:var(--st-color, var(--${st.tone}))"></i><span style="font-weight:400;letter-spacing:.06em">// 实时作业回执</span></div>
-      <div class="acard tone-${st.tone} ${st.busy ? 'is-busy' : ''}">
+    html += `<div class="msg agent">
+      <div class="msg-role">AGENT <i style="background:var(--${st.tone})"></i><span style="font-weight:400;letter-spacing:.06em">// 执行状态</span></div>
+      <div class="acard status-card tone-${st.tone} ${st.busy ? 'is-busy' : ''}">
         <div class="ac-hazard"></div>
         <div class="ac-head">
           <span class="ac-led ${st.led}"></span>
@@ -850,10 +866,11 @@ function renderChat() {
           <span class="ac-title" id="acTitle">${st.title}</span>
           <span class="ac-time" id="acTime">${timeStr}</span>
         </div>
-        <div class="ac-body">
-          ${stepsHtml}
-          ${thinkHtml}
-        </div>
+        ${stepsHtml ? `<div class="ac-body">${stepsHtml}</div>` : ''}
+      </div>
+      <div class="reply-card">
+        <div class="rc-head"><i></i>RESPONSE // 生成内容</div>
+        ${thinkHtml ? `<div class="rc-think-wrap">${thinkHtml}</div>` : ''}
         ${contentHtml}
         <div class="ac-foot">
           <span>LOOP <b>${curLoop}</b></span>
@@ -862,7 +879,8 @@ function renderChat() {
           <span>TOK <b>${state.tokensIn.toLocaleString()}/${state.tokensOut.toLocaleString()}</b></span>
           <span class="cost">费用 <b>¥${state.cost.toFixed(4)}</b></span>
         </div>
-      </div></div>`;
+      </div>
+    </div>`;
   }
   html += '<div class="chat-divider">// 单次对话无历史 · 工具：get_weather / MCP filesystem（只读）/ MCP fetch</div>';
   box.innerHTML = html;
