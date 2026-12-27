@@ -29,7 +29,8 @@ class DeepSeekClient:
             "Accept": "application/json",
         }
 
-    def _payload(self, prompt: str, stream: bool) -> dict[str, Any]:
+    def payload(self, prompt: str, stream: bool) -> dict[str, Any]:
+        """构造实际发往 DeepSeek Chat Completions 的请求体，供追踪展示复用。"""
         body: dict[str, Any] = {
             "model": self.s.model,
             "messages": [{"role": "user", "content": prompt}],
@@ -70,7 +71,7 @@ class DeepSeekClient:
                 response = await client.post(
                     self.s.endpoint,
                     headers=self._headers(),
-                    json=self._payload(prompt, stream=False),
+                    json=self.payload(prompt, stream=False),
                 )
             except httpx.HTTPError as exc:
                 raise DeepSeekError(f"连接 DeepSeek API 失败：{exc}") from exc
@@ -94,7 +95,7 @@ class DeepSeekClient:
         async with httpx.AsyncClient(timeout=self.s.timeout, follow_redirects=True) as client:
             try:
                 async with client.stream(
-                    "POST", self.s.endpoint, headers=headers, json=self._payload(prompt, stream=True)
+                    "POST", self.s.endpoint, headers=headers, json=self.payload(prompt, stream=True)
                 ) as response:
                     self._check(response)
                     async for raw_line in response.aiter_lines():

@@ -52,6 +52,7 @@ def make_event(
     loop: int = 1,
     ctx: str | None = None,
     span: dict[str, Any] | None = None,
+    payload: dict[str, Any] | None = None,
     error: bool = False,
     error_desc: str | None = None,
     active: bool = False,
@@ -71,6 +72,8 @@ def make_event(
         ev["ctx"] = ctx
     if span is not None:
         ev["span"] = span
+    if payload is not None:
+        ev["payload"] = payload
     if error:
         ev["error"] = True
     if error_desc:
@@ -93,18 +96,24 @@ def build_llm_span(
         if not settings.thinking
         else "思考模式已开启，等待思维链输出…"
     )
-    if len(think) > 800:
-        think = think[:800] + "…"
     return {
         "model": settings.model,
         "input": int(usage.get("prompt_tokens") or 0),
         "output": int(usage.get("completion_tokens") or 0),
         "cost": round(cost, 6),
         "file": "agent/deepseek.py",
-        "think": think,
+        "think": clip(think, 4000),
     }
 
 
 def truncate(text: str, limit: int = 40) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[:limit] + "…"
+
+
+def clip(text: str, limit: int = 8000) -> str:
+    """保留可观察的原文，超长时标注原始长度，避免 SSE 载荷过大。"""
+    text = str(text or "")
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"\n… [已截断，原始共 {len(text)} 字符]"

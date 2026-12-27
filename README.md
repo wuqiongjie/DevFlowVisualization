@@ -4,6 +4,8 @@ Agent 执行流程可视化站点 + Python 单次聊天 Agent。左侧会话终�
 
 当前真实 Agent 为**单次聊天**：只发送当前一条 user 消息，无历史上下文、无记忆、无工具调用，通过 SSE 流式返回回答与真实 token 用量。
 
+Span 详情检查器除模型、token、费用、耗时外，还展示每个事件的 **INPUT / OUTPUT 载荷**（可展开、复制）：LLM 节点列出实际发给 DeepSeek 的请求体（model、messages、thinking、stream）与完整回答文本，工具/上下文/记忆等节点列出对应入参与返回内容；流式回答过程中 OUTPUT 随增量实时刷新。内置 demo 同样具备完整载荷，可通过 `#S01` 直达会话、`#S01-5` 直达指定 Span。
+
 ## 环境要求
 
 - Python 3.10+
@@ -55,7 +57,7 @@ python -m agent "解释一下 HTTP 缓存的控制策略"
 | `GET /` | 托管 `index.html` |
 | `GET /api/health` | 返回密钥是否已配置、当前模型等信息 |
 | `POST /api/chat` | 非流式单次聊天，返回 `answer`、`usage`、`cost_cny`、`events` |
-| `POST /api/chat/stream` | SSE 流式聊天，事件类型：`span`（按 `seq` 更新）、`delta`、`reasoning`、`done`、`error` |
+| `POST /api/chat/stream` | SSE 流式聊天，事件类型：`span`（按 `seq` 更新，含 `payload.input` / `payload.output`）、`delta`、`reasoning`、`done`、`error` |
 
 请求体统一为 `{"message": "你的问题"}`。`.env` 在每次请求时读取，保存后无需重启服务即可生效。
 
