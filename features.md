@@ -8,7 +8,8 @@
 
 | 层 | 文件 | 职责 |
 |---|---|---|
-| 执行引擎 | `agent/runner.py` | 多轮上下文 + 工具调用循环，统一产出 SSE 事件流与内部 `commit` 事件 |
+| 执行引擎 | `agent/runner.py` | `RunContext` + 主/子共用多轮上下文与工具调用循环，统一产出 SSE 事件流与内部 `commit` 事件 |
+| 子 Agent | `agent/subagent.py` | L1 同步串行委派：角色注册表、独立系统提示、工具白名单、`delegate_task` schema 与摘要回填 |
 | 会话存储 | `agent/session.py` | 内存会话、`prepare/commit/rollback` 事务、按轮裁剪与并发锁 |
 | 模型客户端 | `agent/deepseek.py` | DeepSeek OpenAI 兼容接口，流式解析与工具调用决策 |
 | 内置工具 | `agent/tools.py` | `get_weather` 天气查询与函数 schema |
@@ -22,7 +23,7 @@
 
 ## 1. Agent 执行引擎（`agent/runner.py`、`agent/deepseek.py`）
 
-1. **多轮 ReAct 变体循环**：以 `[*history, {"role": "user", "content": message}]` 作为工作副本，复用同会话已提交的全部历史消息（含工具调用闭环），最多 **5 轮工具调用**（`MAX_TOOL_ROUNDS = 5`），达到上限仍未产出最终回答时返回明确错误提示；最终回答闭合写入 `messages` 后经内部 `commit` 事件交给会话存储落库。
+1. **多轮 ReAct 变体循环**：以 `[*history, {"role": "user", "content": message}]` 作为工作副本，复用同会话已提交的全部历史消息（含工具调用闭环），最多 **10 轮工具调用**（`MAX_TOOL_ROUNDS = 10`），达到上限仍未产出最终回答时返回明确错误提示；最终回答闭合写入 `messages` 后经内部 `commit` 事件交给会话存储落库。抽取 `RunContext` 与 `_execute_loop()` 供主/子共用，通过引用共享的 `_Timeline` 保证全链 `seq` 与单调时间轴全局唯一。
 2. **DeepSeek 流式推理**：使用 OpenAI 兼容 Chat Completions 协议，`stream=True` 且 `stream_options.include_usage=True`；支持可选 `thinking` 思考链与 `reasoning_effort`，逐块解析 `delta.content`、`delta.reasoning_content`、按 `index` 分片拼接的 `tool_calls` 以及真实 `usage`。
 3. **工具调用决策与结果回填**：模型返回 `tool_calls` 时追加 `assistant` 消息，逐条执行工具并追加 `role=tool` 结果，再进入下一圈推理；工具决策轮若输出前导文本，会推送 `reset` 清空会话气泡，避免与最终回答拼接。
 4. **错误归集**：密钥缺失、HTTP 401/403/404、网络异常、响应格式异常均转换为中文 `DeepSeekError`，以 `error` 事件推送；`span` 中同步记录失败态与错误描述。
@@ -39,21 +40,21 @@
    - **Filesystem（只读白名单）**：仅暴露 `read_text_file`、`list_directory`、`directory_tree`、`search_files`、`get_file_info`、`list_allowed_directories` 共 6 个工具并加 `fs_` 前缀；`write_file` / `edit_file` / `move_file` 等写工具在发现阶段即被过滤；允许目录默认项目根目录，可由 `MCP_FS_ALLOWED_DIR` 指定。
    - **Fetch**：官方 `mcp_server_fetch`，保留 `fetch` 工具名并带 `--ignore-robots-txt`，抓取网页转 Markdown。
    - **握手元数据可观测**：记录协议版本、服务名/版本、启动耗时、暴露与过滤的工具清单及失败原因，推送 `node=tool:mcp` 事件并在 `/api/health` 展示。
-3. **工具总数**：内置 1 个 + MCP 7 个（Filesystem 6 + Fetch 1），最多 8 个工具同时声明给模型。
+3. **工具总数**：内置 1 个 + MCP 7 个（Filesystem 6 + Fetch 1）+ 委派元工具 `delegate_task` 1 个，主 Agent 最多 9 个工具同时声明；子 Agent 仅接收角色白名单与可用工具的交集，不含 `delegate_task`。
 
 ## 3. 服务接口与配置（`agent/server.py`、`agent/config.py`）
 
 | 方法与路径 | 已实现行为 |
 |---|---|
 | `GET /` | 托管 `index.html` |
-| `GET /api/health` | 返回密钥是否配置、模型、思考模式、BASE URL、工具列表、MCP 连接/错误状态及活跃会话统计 `sessions` |
-| `POST /api/chat` | 非流式多轮对话，返回 `answer`、`model`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tools`（失败含 `error`） |
-| `POST /api/chat/stream` | SSE 流式多轮对话，禁用缓存与代理缓冲，逐条推送 `span / phase / delta / reasoning / reset / done / error` |
+| `GET /api/health` | 返回密钥是否配置、模型、思考模式、BASE URL、工具列表（含 `delegate_task`）、子 Agent 角色 `subagents`、MCP 连接/错误状态及活跃会话统计 `sessions` |
+| `POST /api/chat` | 非流式多轮对话，返回 `answer`（仅主 Agent）、`model`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tools`、`subagents`（失败含 `error`） |
+| `POST /api/chat/stream` | SSE 流式多轮对话，禁用缓存与代理缓冲，逐条推送 `span / phase / delta / reasoning / reset / done / error`；子 `delta / reasoning / phase` 带 `agentId` |
 | `POST /api/session/reset` | 按 `session_id` 清空会话历史与轮次汇总，不存在时幂等成功 |
 
 - 请求体为 `{"message": "...", "session_id": "可选"}`；`done` 事件回传 `session_id` 与 `turn`，前端据此在后续请求中续接同一会话。
-- `span` 按 `seq` upsert：LLM 与工具均先推 `active=true` 帧，再以相同 `seq` 推最终结果帧；工具 Span 附 `channel: "mcp" | "builtin"`。
-- `phase` 推送 `thinking / reasoning / generating / tool_planning / mcp_call / tool_call`（含 `round` 及工具元信息），驱动前端回复卡状态机。
+- `span` 按 `seq` upsert：LLM、工具与委派边界均先推 `active=true` 帧，再以相同 `seq` 推最终结果帧；工具 Span 附 `channel: "mcp" | "builtin"`，子事件附 `agentId / parentSeq / depth / agentName`。
+- `phase` 推送 `thinking / reasoning / generating / tool_planning / mcp_call / tool_call / subagent_call`（含 `round` 及工具/委派元信息），驱动前端回复卡状态机；带 `agentId` 的子 phase 不覆盖主卡片状态。
 - 配置读取顺序为**环境变量优先、`.env` 兜底**，密钥不写入代码；默认模型 `deepseek-flash`、BASE URL `https://api.deepseek.com`、关闭思考链；CORS 全开以支持直接打开本地 `index.html`。
 
 ## 4. 多轮会话存储与上下文裁剪（`agent/session.py`）
@@ -66,36 +67,44 @@
 
 ## 5. 统一轨迹与费用计量（`agent/trace.py`）
 
-- **统一 Event/Span 模型**：字段包含 `seq / ts / off / dur / loop / node / kind / title / desc / span / payload / error / errorDesc / active / channel / ctx / tool`。
+- **统一 Event/Span 模型**：字段包含 `seq / ts / off / dur / loop / node / kind / title / desc / span / payload / error / errorDesc / active / channel / ctx / tool`，以及仅子 Agent 事件携带的可选 `agentId / parentSeq / depth / agentName`。
 - **全链路载荷**：每个事件统一使用 `payload.input` / `payload.output`；LLM 输入复用 `DeepSeekClient.payload()` 的真实请求体，输出为工具调用决策或回答原文；MCP 工具 INPUT 展示标准 `tools/call` JSON-RPC；`clip()` 超 8000 字符截断并标注原始长度。
 - **人民币费用估算**：按北京时间工作日 9:00–12:00、14:00–18:00 划分峰谷，结合缓存命中/未命中/输出三档单价（可由 `DEEPSEEK_PRICE_*` 覆盖）估算 `¥` 费用；不含联网等按次计费项。
 
 ## 6. 前端可视化与交互（`index.html`）
 
 1. **左侧会话终端**
-   - 真实输入：Enter 发送、Shift+Enter 换行；有内容时启用「发送」按钮；待机占位提供 3 个快捷预设（TOOL / MCP / MCP+TOOL 组合），点击填入输入框；「新会话」按钮调用 `/api/session/reset` 并清空本地轨迹。
-   - 多轮工业回执卡列表：每轮由 USER INPUT 气泡 + Agent 卡片组成，附 `T01 / T02 …` 轮次铭牌；状态色仅三种（进行中安全黄 / 成功工业绿 / 失败警示红），顶部状态栏含 `RUN`/`DONE`/`ERR` 铭牌、阶段标题与实时计时；下方依次为可折叠思考过程（已归档轮默认折叠）、轻量 Markdown 回答区（标题、粗体、行内代码、代码围栏、列表、表格、链接，带流式光标）与底部 `LOOP / MCP / TOOL / TOK / ¥费用` 统计回执。
-2. **执行流水（按轮累加）**：工单日志行（两位序号 + 方形状态灯 + 时间戳 + 冲压类别徽章 + 标题/轮次/圈数 + 耗时），偶数行交替底色；每轮服务端 `seq` 映射到全局连续下标并附 `T0N` 轮次标记；点击按组件筛选并显示「仅显示：×」清除铭牌；支持键盘 Enter/Space。
-3. **时间线（按轮累加）**：顶部刻度尺 + 凹槽轨道 + 25% 刻度竖线 + 实心金属色条（LLM 黄 / 工具钢蓝 / 记忆技能绿 / 权限灰白），跨轮累加时间偏移保证单调连续，点击联动筛选与详情；面板头可切换「全部轮次 / 只看本轮」。
-4. **Span 详情**：方灯 + 状态徽章 + 轮次/全局序号/标题、虚线分隔 KV 参数表（LLM 双列紧凑指标）、`IN / OUT` 代码块（对象格式化 JSON、字符计数、展开/收起与复制，默认限高 132px）、左侧 3px 黄竖线 REASONING 备注区；流式回答过程中 OUTPUT 随 `delta` 渐进刷新；Context Span 展示真实历史消息与裁剪预览。
+   - 真实输入：Enter 发送、Shift+Enter 换行；有内容时启用「发送」按钮；待机占位提供 4 个快捷预设（TOOL / MCP / MCP+TOOL / SUBAGENT），点击填入输入框；「新会话」按钮调用 `/api/session/reset` 并清空本地轨迹。
+   - 多轮工业回执卡列表：每轮由 USER INPUT 气泡 + Agent 卡片组成，附 `T01 / T02 …` 轮次铭牌；状态色仅三种（进行中安全黄 / 成功工业绿 / 失败警示红），顶部状态栏含 `RUN`/`DONE`/`ERR` 铭牌、阶段标题与实时计时（`subagent_call` 显示「委派子 Agent」）；下方依次为可折叠思考过程（已归档轮默认折叠）、轻量 Markdown 回答区（标题、粗体、行内代码、代码围栏、列表、表格、链接，带流式光标）与底部 `LOOP / MCP / TOOL / SUB / TOK / ¥费用` 统计回执；子 `delta / reasoning / phase` 按 `agentId` 隔离，不进入主气泡。
+2. **执行流水（按轮累加）**：工单日志行（两位序号 + 方形状态灯 + 时间戳 + 冲压类别徽章 + 标题/轮次/圈数 + 耗时），偶数行交替底色；每轮服务端 `seq` 映射到全局连续下标并附 `T0N` 轮次标记；委派边界使用工业绿 `SUB` 徽章，子事件附 `SUB·角色名` 与 12px 缩进；点击按组件筛选并显示「仅显示：×」清除铭牌；支持键盘 Enter/Space。
+3. **时间线（按轮累加）**：顶部刻度尺 + 凹槽轨道 + 25% 刻度竖线 + 实心金属色条（LLM 黄 / 工具钢蓝 / 委派与记忆技能绿 / 权限灰白），跨轮累加时间偏移保证单调连续，子事件以 `SUB·角色名` 前缀标识；点击联动筛选与详情；面板头可切换「全部轮次 / 只看本轮」。
+4. **Span 详情**：方灯 + 状态徽章 + 轮次/全局序号/标题、虚线分隔 KV 参数表（LLM 双列紧凑指标）、`IN / OUT` 代码块（对象格式化 JSON、字符计数、展开/收起与复制，默认限高 132px）、左侧 3px 黄竖线 REASONING 备注区；流式回答过程中 OUTPUT 随 `delta` 渐进刷新；子事件额外展示「所属子 Agent · 委派 #seq」与「子循环 第 X / Y 圈」；Context Span 展示真实历史消息与裁剪预览。
 5. **底部通栏控制条**：暂停/继续、重放刚完成的真实执行链路、`CALLS / TOKENS IN-OUT / COST ¥ / LOOP / TURNS` 会话累计统计，以及 `LIVE TRACE / PAUSED / TRACE DONE` 运行指示。
 6. **布局与状态**：工业控制台视觉，100vh 页面锁定无滚动条，主体 1440px 居中、底栏通栏；1180px 与 768px 两档响应式降级；具备空态、斜纹骨架条、错误态及服务未启动/密钥未配置提示。
 
 ## 7. 命令行入口（`agent/__main__.py`）
 
-`python -m agent "<消息>"`：在单个协程内启动并关闭 MCP，打印工具调用记录、最终回答以及 `model / loops / tools / prompt / completion / cost≈¥` 统计摘要。
+`python -m agent "<消息>"`：在单个协程内启动并关闭 MCP，打印 `[TOOL]` 与 `[SUBAGENT]` 记录、最终回答（仅主 Agent）以及 `model / loops / tools / subagents / prompt / completion / cost≈¥` 统计摘要。
+
+## 8. L1 子 Agent 委派（同步串行，`agent/subagent.py`）
+
+1. **元工具与角色注册表**：主 Agent 可见 `delegate_task(agent, task)`；注册 `doc_reader`（6 个 `fs_*`、3 圈）、`weather_analyst`（`get_weather`、2 圈）、`web_researcher`（`fetch`、3 圈）三个角色，各自拥有独立系统提示、工具白名单、圈数上界与 6000 字摘要上限。
+2. **独立上下文与执行闭环**：子 Agent 以 `[system, user]` 独立 `messages` 调用同一 `DeepSeekClient` 与 `_execute_loop`，可自主执行工具循环；主历史、子历史完全隔离，子摘要经 `delegate_task` 的 `role=tool` 结果回填，不进入 `SessionStore.commit()`。
+3. **共享时序与双帧边界**：委派边界 Span 为 `node=agent:child`、`kind=subagent`，先推 `active=true` 与 `phase=subagent_call`，再以相同 `seq` 覆盖终态（含子摘要、用量、费用、圈数与工具）；子事件带 `agentId`（`sub-N-<key>`）、`agentName`、`parentSeq`、`depth=1`，与父共享全局 `seq` 和单调时间轴。
+4. **计量与容错**：`done` 新增 `subagents` 明细，`usage` 与主+子 LLM Span 的 token、费用合计一致（主循环全圈累计，不再只取最后一圈）；子模型失败或未知角色/空任务降级为 `ok=false` 回执，主 Agent 可继续回答；子循环不含 `delegate_task`，`depth` 硬上限 1，杜绝递归。
 
 ---
 
-## 8. 未实现边界（对照 `agent-concepts.md`）
+## 9. 未实现边界（对照 `agent-concepts.md`）
 
 | 通用概念 | 当前状态 |
 |---|---|
 | 对话历史、短期记忆、上下文裁剪 | **已实现**（第 4 节：服务端内存会话 + 按轮整轮淘汰与工具结果截断，进程重启后丢失） |
 | 长期记忆、摘要式压缩 / 卸载、跨会话持久化 | 未实现（会话仅存于进程内存；长文本采用字段级截断而非模型摘要） |
 | Plan-and-Execute、Re-Plan、Reflection / Reflexion | 未实现 |
-| 多智能体、Subagent、Handoff、A2A | 未实现 |
+| 子智能体 / 上下文隔离（L1 同步串行委派） | **已实现**（第 8 节：`delegate_task` + 独立 `messages` + 角色工具白名单 + 摘要回填 + 父子轨迹可观测） |
+| 并行扇出 Fan-out、层级编排 / Handoff / Critic、A2A | 未实现（见 `tech-design/subagent.md` L2–L4） |
 | 人工确认 / 权限审批门、沙箱代码执行 | 未实现（仅有 MCP 工具白名单与只读约束） |
 | Trace 持久化、OpenTelemetry OTLP 导出 | 未实现（轨迹仅存在于当前浏览器内存与前端重放） |
 
-> 备注：`index.html` 的 `NAMES` / `KIND_CODE` 中保留了 `memory`、`skill`、`permission`、`tool:db`、`tool:resume`、`tool:sandbox`、`tool:mail` 等类别码映射，仅属样式预留；当前 `run_agent()` 不会产生这些事件。
+> 备注：`agent:child` / `subagent` 为 L1 子 Agent 实际产出的类别；`NAMES` / `KIND_CODE` 中保留的 `memory`、`skill`、`permission`、`tool:db`、`tool:resume`、`tool:sandbox`、`tool:mail` 等类别码映射仅属样式预留，当前 `run_agent()` 不会产生这些事件。

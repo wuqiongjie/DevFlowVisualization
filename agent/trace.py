@@ -58,6 +58,10 @@ def make_event(
     error_desc: str | None = None,
     active: bool = False,
     channel: str | None = None,
+    agentId: str | None = None,
+    parentSeq: int | None = None,
+    depth: int = 0,
+    agentName: str | None = None,
 ) -> dict[str, Any]:
     ev: dict[str, Any] = {
         "seq": seq,
@@ -86,6 +90,14 @@ def make_event(
         ev["active"] = True
     if channel is not None:
         ev["channel"] = channel
+    if agentId is not None:
+        ev["agentId"] = agentId
+    if parentSeq is not None:
+        ev["parentSeq"] = parentSeq
+    if depth:
+        ev["depth"] = depth
+    if agentName is not None:
+        ev["agentName"] = agentName
     return ev
 
 
@@ -95,13 +107,16 @@ def build_llm_span(
     usage: dict[str, Any] | None = None,
     cost: float = 0.0,
     reasoning: str = "",
+    agent_name: str | None = None,
 ) -> dict[str, Any]:
     usage = usage or {}
     think = reasoning.strip() or (
-        "单次对话模式：未启用思考链，由模型按决策调用天气 / MCP 工具或直接回答。"
+        "按模型决策调用可用工具或直接回答，流式接收生成结果。"
         if not settings.thinking
         else "思考模式已开启，等待思维链输出…"
     )
+    if agent_name:
+        think = f"子 Agent（{agent_name}）：{think}"
     return {
         "model": settings.model,
         "input": int(usage.get("prompt_tokens") or 0),

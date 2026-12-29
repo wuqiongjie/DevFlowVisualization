@@ -2,7 +2,7 @@
 
 Agent 执行流程可视化站点 + Python 多轮对话 Agent。左侧会话终端可连续提问，右侧以统一 Span/Event 模型按轮累加展示真实执行流水、时间线与 Span 详情。
 
-当前真实 Agent 为**服务端内存会话的多轮对话 + 天气与 MCP 工具调用**：同一 `session_id` 下每轮请求都会携带此前各轮完整的 `user` / `assistant` 与工具调用闭环，支持指代消解与任务延续；模型可通过 OpenAI 函数调用协议调用内置 `get_weather`（天气实况与未来 3 天预报）以及通过 MCP stdio 接入的 Filesystem（只读）与 Fetch 工具，再基于工具结果生成回答，并通过 SSE 流式返回执行轨迹、回答与真实 token 用量。会话仅存在于服务端内存，进程重启后清空；可选开启按轮裁剪控制上下文长度。
+当前真实 Agent 为**服务端内存会话的多轮对话 + 天气 / MCP 工具调用 + L1 子 Agent 串行委派**：同一 `session_id` 下每轮请求都会携带此前各轮完整的 `user` / `assistant` 与工具调用闭环，支持指代消解与任务延续；模型可通过 OpenAI 函数调用协议调用内置 `get_weather`（天气实况与未来 3 天预报）、通过 MCP stdio 接入的 Filesystem（只读）与 Fetch 工具，以及元工具 `delegate_task(agent, task)` 将自包含子任务委派给独立上下文、独立系统提示与工具白名单的专职子 Agent，仅回传摘要；执行结束后生成回答，并通过 SSE 流式返回主/子统一执行轨迹、回答与真实 token 用量。会话仅存在于服务端内存，进程重启后清空；可选开启按轮裁剪控制上下文长度。
 
 Span 详情检查器除模型、token、费用、耗时外，还展示每个事件的 **INPUT / OUTPUT 载荷**（可展开、复制）：LLM 节点列出实际发给 DeepSeek 的请求体（model、messages、tools、thinking、stream）与决策/回答文本，工具/上下文等节点列出对应入参与返回内容；流式回答过程中 OUTPUT 随增量实时刷新。
 
@@ -55,6 +55,18 @@ python -m uvicorn agent.server:app --reload
 - 文件类工具事件 `node=tool:fs`，网页抓取 `node=tool:fetch`，INPUT 展示标准 MCP JSON-RPC `tools/call` 请求体，OUTPUT 为统一封装的工具返回；回填给模型的文本上限 12000 字符（超出自动截断标注）；
 - 所有工具调用（含内置 `get_weather`）均先推送一条 `active=true` 的工具 Span（带 `channel: "mcp" | "builtin"` 与 `phase` 阶段事件），工具执行结束后再以相同 `seq` 推送最终结果 Span，前端据此在左侧回执卡片实时展示「正在调用 MCP / 正在调用内置工具」。
 
+## 子 Agent 委派（L1 同步串行）
+
+主 Agent 通过元工具 `delegate_task(agent, task)` 自主决定何时委派；子 Agent 与主循环共用 `DeepSeekClient` 和 `_execute_loop` 引擎，但持有独立 `messages = [system, user]` 工作副本，不继承主对话历史、不落库，执行结束后仅将摘要作为 `delegate_task` 的 `role=tool` 结果回填主消息序列，保证 OpenAI `tool_call_id` 闭环。初始注册 3 个角色：
+
+| 角色 key | 展示名 | 工具白名单 | 子循环上界 | 约束要点 |
+|---|---|---|---|---|
+| `doc_reader` | 文档阅读员 | 6 个 `fs_*` 只读工具 | 3 圈 | 只依据实际读取的文件作答，引用路径与关键行 |
+| `weather_analyst` | 天气分析员 | `get_weather` | 2 圈 | 只查任务指定城市，汇总实况与未来 3 天趋势 |
+| `web_researcher` | 网页研究员 | `fetch` | 3 圈 | 只抓取任务给出的 URL，标注来源 |
+
+示例输入：「读取 README.md 前 60 行总结启动方式，再查北京天气」。轨迹中委派边界为 `node=agent:child`、`kind=subagent` 的双帧 Span（先 `active=true`，子任务结束后同 `seq` 覆盖终态并附子摘要与费用）；子事件携带 `agentId`（如 `sub-1-doc_reader`）、`agentName`、`parentSeq`、`depth=1`，流水与时间线以工业绿 `SUB` 徽标和 `SUB·角色名` 前缀呈现，`agentId` 为空才写入左侧主回复气泡与主回执卡状态机。`done` 新增 `subagents` 明细，`usage` 与 `cost_cny` 为主 + 子汇总，与前端 Span 累加一致。子 Agent 不可再委派（`depth` 上限 1），未知角色、不可用工具或子模型报错均降级为 `ok=false` 回执，不中断整轮。
+
 会话窗按轮展示多张工业回执卡（`T01 / T02 …` 轮次铭牌）：每张卡状态区只保留顶部标题栏（铭牌 `RUN`/`DONE`/`ERR` + 阶段标题 + 实时计时），状态色严格只有三种（进行中安全黄、成功工业绿、失败警示红）；标题栏下方同卡展示可折叠思考过程（如有）、轻量 Markdown 正文（代码块/表格/列表）与底部 token/费用回执。待机时提供 TOOL / MCP / 组合工具快捷预设；输入区「新会话」按钮清空服务端会话与本地轨迹。右侧执行流水与时间线按轮累加，面板头可切换「全部轮次 / 只看本轮」。
 
 ## 命令行单次调用
@@ -66,7 +78,7 @@ python -m agent "读取 README.md 前 30 行，告诉我这个项目是做什么
 
 ## 命令行输出
 
-CLI 打印工具调用记录、回答及模型、圈数、工具名、输入/输出 token、估算费用。
+CLI 打印工具与 `[SUBAGENT]` 委派记录、回答及模型、圈数、工具名、子 Agent 次数、输入/输出 token、主+子合计估算费用。
 
 ## 常用配置（.env）
 
@@ -92,9 +104,9 @@ CLI 打印工具调用记录、回答及模型、圈数、工具名、输入/输
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 托管 `index.html` |
-| `GET /api/health` | 返回密钥是否已配置、当前模型、已注册工具列表与活跃会话统计 `sessions` |
-| `POST /api/chat` | 非流式多轮对话，返回 `answer`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tools` |
-| `POST /api/chat/stream` | SSE 流式多轮对话，事件类型：`span`（按 `seq` upsert，工具含执行前 `active=true` 与完成后替换两帧，附 `channel`）、`phase`（`thinking` / `reasoning` / `generating` / `tool_planning` / `mcp_call` / `tool_call`，含 `round` 及工具名、server、参数摘要）、`delta`、`reasoning`、`reset`、`done`、`error` |
+| `GET /api/health` | 返回密钥是否已配置、当前模型、已注册工具列表（含 `delegate_task`）、子 Agent 角色 `subagents` 与活跃会话统计 `sessions` |
+| `POST /api/chat` | 非流式多轮对话，返回 `answer`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tools`、`subagents`（`answer` 只含主 Agent 文本） |
+| `POST /api/chat/stream` | SSE 流式多轮对话，事件类型：`span`（按 `seq` upsert，工具与委派边界含执行前 `active=true` 与完成后替换两帧，子事件附 `agentId / parentSeq / depth / agentName`）、`phase`（`thinking` / `reasoning` / `generating` / `tool_planning` / `mcp_call` / `tool_call` / `subagent_call`，含 `round` 及工具/委派元信息）、`delta`、`reasoning`、`reset`、`done`（含 `subagents` 与主+子合计 `usage / cost_cny`）、`error` |
 | `POST /api/session/reset` | 清空指定会话的历史与轮次汇总，请求体 `{"session_id": "..."}`，不存在时幂等成功 |
 
 请求体为 `{"message": "你的问题", "session_id": "可选"}`：不传 `session_id` 时服务端新建会话，`done` 事件回传 `session_id` 与 `turn` 供下一轮携带；仅成功产出最终回答后提交本轮历史，API 错误或客户端断开均回滚。`.env` 在每次请求时读取，保存后无需重启服务即可生效。
@@ -109,7 +121,8 @@ agent/
   deepseek.py        # DeepSeek Chat Completions 客户端（流式/非流式 + tool_calls）
   tools.py           # 天气查询工具（Open-Meteo）与 OpenAI 函数调用 schema
   mcp_client.py      # MCP stdio 客户端管理（Filesystem 只读白名单 + Fetch，tools/list 转 function schema）
-  runner.py          # 多轮对话 + 工具调用执行循环与统一事件流
+  runner.py          # RunContext + 主/子共用执行循环、工具调用与统一事件流
+  subagent.py        # 子 Agent 角色注册表、工具白名单与委派元工具 schema
   session.py         # 内存会话存储：事务提交/回滚、按轮裁剪与并发锁
   trace.py           # 统一 Event/Span 构造与费用估算
   server.py          # FastAPI 路由与 SSE 服务

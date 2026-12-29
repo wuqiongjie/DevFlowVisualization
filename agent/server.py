@@ -14,6 +14,7 @@ from .config import ROOT, get_settings
 from .mcp_client import MCPManager
 from .runner import run_agent
 from .session import SessionStore
+from .subagent import DELEGATE_TOOL_NAME, SUBAGENTS
 from .tools import TOOL_SCHEMAS
 
 mcp_manager = MCPManager()
@@ -125,7 +126,8 @@ async def health() -> dict[str, Any]:
         "model": s.model,
         "thinking": s.thinking,
         "base_url": s.base_url,
-        "tools": [item["function"]["name"] for item in TOOL_SCHEMAS] + mcp_manager.tool_names,
+        "tools": [item["function"]["name"] for item in TOOL_SCHEMAS] + [DELEGATE_TOOL_NAME] + mcp_manager.tool_names,
+        "subagents": list(SUBAGENTS.keys()),
         "mcp": {
             "connected": [r["server_key"] for r in mcp_manager.init_reports],
             "tool_count": len(mcp_manager.tool_names),
@@ -151,14 +153,17 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
     turn = 1
     session_id = ""
     tools: list[str] = []
+    subagents: list[dict[str, Any]] = []
     error = ""
     async for kind, data in _chat_events(message, req.session_id):
         if kind == "span":
             spans[data["seq"]] = data["event"]
         elif kind == "delta":
-            answer_parts.append(data["content"])
+            if not data.get("agentId"):
+                answer_parts.append(data["content"])
         elif kind == "reset":
-            answer_parts = []
+            if not data.get("agentId"):
+                answer_parts = []
         elif kind == "error":
             error = data.get("message", "调用失败")
         elif kind == "done":
@@ -169,6 +174,7 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
             turn = int(data.get("turn") or 1)
             session_id = data.get("session_id", "")
             tools = list(data.get("tools") or [])
+            subagents = list(data.get("subagents") or [])
 
     result: dict[str, Any] = {
         "answer": "".join(answer_parts),
@@ -180,6 +186,7 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
         "turn": turn,
         "session_id": session_id,
         "tools": tools,
+        "subagents": subagents,
     }
     if error:
         result["error"] = error

@@ -385,7 +385,9 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .feed-kind.k-tool { color: var(--steel); border-color: var(--steel); background: var(--steel-soft); }
 .feed-kind.k-mcp { color: #16181a; border-color: var(--steel); background: var(--steel); }
 .feed-kind.k-mem, .feed-kind.k-skill { color: var(--success); border-color: var(--success); background: var(--success-soft); }
+.feed-kind.k-sub { color: var(--success); border-color: var(--success); background: var(--success-soft); }
 .feed-kind.k-error { color: #16181a; border-color: var(--danger); background: var(--danger); }
+.feed-item.is-sub .feed-body { padding-left: 12px; }
 .feed-body { min-width: 0; }
 .feed-title { font-size: var(--fs-body); font-weight: 500; word-break: break-word; line-height: 1.5; }
 .feed-item.active .feed-title, .feed-item.selected .feed-title { color: var(--accent); }
@@ -419,7 +421,9 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .tl-bar.llm { background: var(--accent); }
 .tl-bar.tool { background: var(--steel); }
 .tl-bar.memory, .tl-bar.skill { background: var(--success); }
+.tl-bar.subagent { background: var(--success); }
 .tl-bar.permission { background: var(--text-2); }
+.tl-row.is-sub .tl-name { padding-left: 12px; }
 .tl-dur { font: var(--fs-caption) var(--font-mono); color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
 
 .detail { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; }
@@ -563,12 +567,12 @@ const NAMES = {
   'llm': '大模型', 'permission': '权限', 'answer': '回答',
   'tool:db': '数据库', 'tool:resume': '简历检索', 'tool:sandbox': '沙箱',
   'tool:mcp': 'MCP', 'tool:mail': '邮件', 'tool:weather': '天气查询', 'tool:other': '其他工具',
-  'tool:fs': '文件系统', 'tool:fetch': '网页抓取'
+  'tool:fs': '文件系统', 'tool:fetch': '网页抓取', 'agent:child': '子 Agent'
 };
 const KIND_CODE = {
   'user': ['USR', ''], 'memory': ['MEM', 'k-mem'], 'skill': ['SKL', 'k-skill'],
   'context': ['CTX', ''], 'llm': ['LLM', 'k-llm'], 'permission': ['AUT', ''],
-  'tool': ['TLS', 'k-tool'], 'answer': ['OUT', '']
+  'tool': ['TLS', 'k-tool'], 'answer': ['OUT', ''], 'subagent': ['SUB', 'k-sub']
 };
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8000';
 const LIVE_SESSION = {
@@ -586,7 +590,8 @@ const state = {
   busy: false, liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '', controller: null,
   livePhase: null, thinkExpanded: true, thinkOpen: {}, stickChat: true,
   turnStartedAt: 0, turnDurationMs: 0, doneLoops: 0,
-  turnNo: 1, seqOffset: 0, currentStart: 0, timeOffset: 0, traceScope: 'all'
+  turnNo: 1, seqOffset: 0, currentStart: 0, timeOffset: 0, traceScope: 'all',
+  agentReasoning: {}
 };
 const MCP_NODES = { 'tool:fs': 1, 'tool:fetch': 1 };
 const $ = id => document.getElementById(id);
@@ -746,6 +751,7 @@ function phaseFromEvent(ev) {
     return { phase: 'preparing', round };
   }
   if (ev.kind === 'llm') return { phase: 'thinking', round };
+  if (ev.kind === 'subagent') return { phase: 'subagent_call', round };
   if (ev.kind === 'answer') return { phase: 'done', round };
   return { phase: 'thinking', round };
 }
@@ -779,6 +785,7 @@ function resolveStatus() {
     tool_call: '调用内置工具',
     context_merge: '回填工具结果',
     generating: '生成回答中',
+    subagent_call: '委派子 Agent',
   };
   const key = titles[ph.phase] ? ph.phase : 'thinking';
   return {
@@ -791,6 +798,7 @@ const SUGGESTIONS = [
   { tag: 'TOOL', cls: 't-tool', q: '北京和上海今天天气怎么样？' },
   { tag: 'MCP', cls: 't-mcp', q: '读取 README.md 前 60 行，总结项目启动方式' },
   { tag: 'MCP+TOOL', cls: 't-mcp', q: '读取 city.txt 中的城市列表，查询第一个城市的天气' },
+  { tag: 'SUBAGENT', cls: 't-tool', q: '让文档阅读员读取 README.md 前 60 行，总结启动方式' },
 ];
 
 function thinkBlock(reasoning, key, expanded) {
@@ -822,6 +830,7 @@ function agentCardHtml(opts) {
         <span>LOOP <b>${stats.loop}</b></span>
         <span>MCP <b>${stats.mcpCnt}</b></span>
         <span>TOOL <b>${stats.toolCnt}</b></span>
+        <span>SUB <b>${stats.subCnt}</b></span>
         <span>TOK <b>${stats.tokensIn.toLocaleString()}/${stats.tokensOut.toLocaleString()}</b></span>
         <span class="cost">费用 <b>¥${stats.cost.toFixed(4)}</b></span>
       </div>
@@ -832,10 +841,11 @@ function agentCardHtml(opts) {
 function turnStats(events, loops) {
   const toolEvs = events.filter(e => e && e.kind === 'tool');
   const mcpCnt = toolEvs.filter(isMcpEvent).length;
+  const subCnt = events.filter(e => e && e.kind === 'subagent' && !e.active).length;
   const sum = sumEventSpans(events);
   return {
     loop: loops || Math.max(1, ...events.filter(Boolean).map(e => e.loop || 1)),
-    mcpCnt, toolCnt: toolEvs.length - mcpCnt, ...sum
+    mcpCnt, toolCnt: toolEvs.length - mcpCnt, subCnt, ...sum
   };
 }
 
@@ -900,12 +910,12 @@ function renderChat() {
   if (!LIVE_SESSION.turns.length && !state.liveAsk) {
     html += `<div class="standby">
       <div class="standby-h"><i></i>AGENT STANDBY // 终端待命</div>
-      <div class="standby-p">支持内置天气工具与 MCP 只读文件、网页抓取工具。选择下方示例或直接输入任务，左侧卡片将实时呈现思考、工具调用与生成状态。</div>
+      <div class="standby-p">支持内置天气工具、MCP 只读文件与网页抓取，以及子 Agent 串行委派。选择下方示例或直接输入任务，左侧卡片将实时呈现思考、工具调用与生成状态。</div>
       <div class="standby-label">QUICK PRESETS // 点击填入输入框</div>
       ${SUGGESTIONS.map(s => `<button type="button" class="sug-btn" data-q="${esc(s.q)}"><span class="sug-tag ${s.cls}">${s.tag}</span><span>${esc(s.q)}</span><span class="sug-arrow">→</span></button>`).join('')}
     </div>`;
   }
-  html += `<div class="chat-divider">// 会话累计 ${LIVE_SESSION.turns.length} 轮 · 工具：get_weather / MCP filesystem（只读）/ MCP fetch</div>`;
+  html += `<div class="chat-divider">// 会话累计 ${LIVE_SESSION.turns.length} 轮 · 工具：get_weather / MCP filesystem（只读）/ MCP fetch / delegate_task</div>`;
   box.innerHTML = html;
   if (state.stickChat) box.scrollTop = box.scrollHeight;
 
@@ -937,7 +947,7 @@ function updateSend() {
   $('newSessionBtn').disabled = state.busy || !LIVE_SESSION.sessionId;
   const ph = state.livePhase && state.livePhase.phase;
   $('chatPlaceholder').textContent = state.busy
-    ? (ph === 'mcp_call' ? '正在执行 MCP 工具…' : ph === 'tool_call' ? '正在执行内置工具…' : ph === 'generating' ? '正在流式生成回答…' : '模型思考与决策中…')
+    ? (ph === 'mcp_call' ? '正在执行 MCP 工具…' : ph === 'tool_call' ? '正在执行内置工具…' : ph === 'subagent_call' ? '正在委派子 Agent…' : ph === 'generating' ? '正在流式生成回答…' : '模型思考与决策中…')
     : (canSend ? 'Enter 发送 · Shift+Enter 换行' : '输入内容后按 Enter 或点击发送');
 }
 
@@ -950,15 +960,16 @@ function renderFeed() {
   feed.innerHTML = items.map(([i, ev]) => {
     const hidden = state.filterNode && ev.node !== state.filterNode;
     const active = ev.active && i === state.idx - 1;
-    const cls = ['feed-item', hidden ? 'hidden' : '', ev.error ? 'is-error' : (active ? 'active' : 'is-done'), state.selectedEvent === i ? 'selected' : ''].join(' ');
+    const cls = ['feed-item', hidden ? 'hidden' : '', ev.error ? 'is-error' : (active ? 'active' : 'is-done'), ev.depth > 0 ? 'is-sub' : '', state.selectedEvent === i ? 'selected' : ''].join(' ');
     const [code, kindClass] = ev.error ? ['ERR', 'k-error'] : (isMcpEvent(ev) ? ['MCP', 'k-mcp'] : (KIND_CODE[ev.kind] || ['EVT', '']));
+    const subTag = ev.agentId ? ' · SUB ' + esc(ev.agentName || ev.agentId) : '';
     return `<div class="${cls}" data-i="${i}" tabindex="0" role="button">
       <span class="feed-no">${String(i + 1).padStart(2, '0')}</span>
       <span class="feed-dot"></span>
       <span class="feed-time">${fmtTime(ev.off)}</span>
       <span class="feed-kind ${kindClass}">${code}</span>
       <div class="feed-body"><div class="feed-title">${esc(ev.title)}</div>
-      <div class="feed-meta">${fmtTurn(ev.turnNo || 1)} · ${(NAMES[ev.node] || ev.node)} · 第 ${ev.loop} 圈</div></div>
+      <div class="feed-meta">${fmtTurn(ev.turnNo || 1)} · ${(NAMES[ev.node] || ev.node)} · 第 ${ev.loop} 圈${subTag}</div></div>
       <span class="feed-dur">${fmtDur(ev.dur)}</span></div>`;
   }).join('');
   if (!state.filterNode) feed.scrollTop = feed.scrollHeight;
@@ -994,8 +1005,9 @@ function renderTimeline() {
   el.innerHTML = items.map(([i, ev]) => {
     const left = (ev.off * scale).toFixed(2);
     const width = Math.max((ev.dur * scale).toFixed(2), 0.8);
-    return `<div class="tl-row ${state.selectedEvent === i ? 'selected' : ''}" data-i="${i}" tabindex="0" role="button">
-      <span class="tl-name" title="${esc(ev.title)}">${fmtTurn(ev.turnNo || 1)} · ${(NAMES[ev.node] || ev.node)}</span>
+    const subPrefix = ev.agentId ? 'SUB·' + esc(ev.agentName || ev.agentId) + ' · ' : '';
+    return `<div class="tl-row ${ev.depth > 0 ? 'is-sub' : ''} ${state.selectedEvent === i ? 'selected' : ''}" data-i="${i}" tabindex="0" role="button">
+      <span class="tl-name" title="${esc(ev.title)}">${fmtTurn(ev.turnNo || 1)} · ${subPrefix}${(NAMES[ev.node] || ev.node)}</span>
       <div class="tl-track"><div class="tl-bar ${ev.kind}" style="left:${left}%;width:${width}%"></div></div>
       <span class="tl-dur">${fmtDur(ev.dur)}</span></div>`;
   }).join('');
@@ -1040,7 +1052,14 @@ function renderDetail() {
     return;
   }
   const status = ev.error ? '执行失败' : (ev.active ? '执行中' : '已完成');
-  $('detailKind').textContent = (NAMES[ev.node] || ev.node) + ' · ' + status;
+  const subLabel = ev.agentId ? ' · SUB ' + (ev.agentName || ev.agentId) : '';
+  $('detailKind').textContent = (NAMES[ev.node] || ev.node) + subLabel + ' · ' + status;
+  const agentKv = ev.agentId
+    ? `<span class="k">所属子 Agent</span><span class="v mono">${esc(ev.agentName || ev.agentId)} · 委派 #${ev.parentSeq == null ? '-' : ev.parentSeq}</span>`
+    : '';
+  const loopText = ev.agentId
+    ? `子循环 第 ${ev.loop} / ${Math.max(ev.loop, ...EVENTS.filter(e => e && e.agentId === ev.agentId).map(e => e.loop || 1))} 圈`
+    : `第 ${ev.loop} / ${TOTAL_LOOPS} 圈`;
   let html = `<div class="detail-head"><i class="detail-led ${ev.active ? 'active' : ''}"></i>
       <span class="detail-title">${(NAMES[ev.node] || ev.node)}</span>
       <span class="status-tag ${ev.error ? 'error' : (ev.active ? 'active' : '')}">${status}</span></div>
@@ -1054,7 +1073,8 @@ function renderDetail() {
         <span class="k">输入 token</span><span class="v">${ev.span.input.toLocaleString()}</span>
         <span class="k">输出 token</span><span class="v">${ev.span.output.toLocaleString()}</span>
         <span class="k">费用</span><span class="v">¥${ev.span.cost.toFixed(5)}</span>
-        <span class="k">圈数</span><span class="v">第 ${ev.loop} / ${TOTAL_LOOPS} 圈</span>
+        <span class="k">圈数</span><span class="v">${loopText}</span>
+        ${agentKv}
       </div>`;
   } else {
     html += `<div class="kv">
@@ -1063,7 +1083,8 @@ function renderDetail() {
       ${ev.tool ? `<span class="k">工具</span><span class="v mono">${esc(ev.tool)}</span>` : ''}
       <span class="k">耗时</span><span class="v">${fmtDur(ev.dur)}</span>
       ${ev.errorDesc ? `<span class="k">错误</span><span class="v mono" style="color:var(--danger)">${esc(ev.errorDesc)}</span>` : ''}
-      <span class="k">圈数</span><span class="v">第 ${ev.loop} / ${TOTAL_LOOPS} 圈</span>
+      <span class="k">圈数</span><span class="v">${loopText}</span>
+      ${agentKv}
     </div>`;
   }
   const payload = ev.payload || {};
@@ -1126,9 +1147,10 @@ function upsertLiveEvent(seq, ev) {
   MAX_OFF = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.off + e.dur));
   TOTAL_LOOPS = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.loop));
   if (ev.active && ev.kind === 'llm') {
-    if (state.livePhase && state.livePhase.round !== ev.loop) state.liveReasoning = '';
+    if (ev.agentId) state.agentReasoning[ev.agentId] = '';
+    else if (state.livePhase && state.livePhase.round !== ev.loop) state.liveReasoning = '';
   }
-  if (ev.active && state.busy && !state.liveError) {
+  if (ev.active && !ev.agentId && state.busy && !state.liveError) {
     state.livePhase = phaseFromEvent(ev);
   }
   if (i < state.idx) {
@@ -1153,7 +1175,7 @@ async function sendChat() {
   if (state.traceScope === 'turn') state.idx = state.seqOffset;
   Object.assign(state, {
     playing: true, filterNode: null, selectedEvent: null, ioExpanded: {},
-    busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '',
+    busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '', agentReasoning: {},
     livePhase: { phase: 'preparing', round: 1 }, thinkExpanded: true, stickChat: true,
     turnStartedAt: Date.now(), turnDurationMs: 0, doneLoops: 0,
     controller: new AbortController()
@@ -1175,9 +1197,10 @@ async function sendChat() {
     if (!data) return;
     let msg;
     try { msg = JSON.parse(data); } catch (_) { return; }
-    const lastLlm = () => {
+    const lastLlm = agentId => {
       for (let k = EVENTS.length - 1; k >= 0; k--) {
-        if (EVENTS[k] && EVENTS[k].kind === 'llm') return { i: k, ev: EVENTS[k] };
+        if (EVENTS[k] && EVENTS[k].kind === 'llm'
+            && (EVENTS[k].agentId || null) === (agentId || null)) return { i: k, ev: EVENTS[k] };
       }
       return null;
     };
@@ -1185,17 +1208,31 @@ async function sendChat() {
       upsertLiveEvent(msg.seq, msg.event);
       updateSend();
     } else if (type === 'phase') {
-      state.livePhase = msg;
-      renderChat();
-      updateSend();
+      if (!msg.agentId) {
+        state.livePhase = msg;
+        renderChat();
+        updateSend();
+      }
     } else if (type === 'delta') {
+      const cur = lastLlm(msg.agentId);
+      if (msg.agentId) {
+        // 子 Agent 增量只写入其 LLM Span 的 OUTPUT，绝不进入主回复气泡
+        if (cur && cur.ev.payload) {
+          cur.ev.payload.output = (cur.ev.payload.output || '') + msg.content;
+          const now = Date.now();
+          if (state.selectedEvent === cur.i && now - state.lastDetailPaint > 240) {
+            state.lastDetailPaint = now;
+            renderDetail();
+          }
+        }
+        return;
+      }
       state.liveAnswer += msg.content;
       const el = $('liveAnswerBody');
       if (el && state.busy) {
         el.innerHTML = renderMarkdown(state.liveAnswer) + '<span class="type-cursor">▋</span>';
         if (state.stickChat) $('chatBody').scrollTop = $('chatBody').scrollHeight;
       } else renderChat();
-      const cur = lastLlm();
       if (cur && cur.ev.payload) {
         cur.ev.payload.output = state.liveAnswer;
         const now = Date.now();
@@ -1205,9 +1242,18 @@ async function sendChat() {
         }
       }
     } else if (type === 'reasoning') {
+      const cur = lastLlm(msg.agentId);
+      if (msg.agentId) {
+        const acc = (state.agentReasoning[msg.agentId] || '') + msg.content;
+        state.agentReasoning[msg.agentId] = acc;
+        if (cur && cur.ev.span) {
+          cur.ev.span.think = acc;
+          if (state.selectedEvent === cur.i) renderDetail();
+        }
+        return;
+      }
       const first = !state.liveReasoning;
       state.liveReasoning += msg.content;
-      const cur = lastLlm();
       if (cur && cur.ev.span) {
         cur.ev.span.think = state.liveReasoning;
         if (state.selectedEvent === cur.i) renderDetail();
@@ -1224,6 +1270,7 @@ async function sendChat() {
         renderChat();
       }
     } else if (type === 'reset') {
+      if (msg.agentId) return;
       state.liveAnswer = '';
       const cur = lastLlm();
       if (cur && cur.ev.payload) cur.ev.payload.output = '';
@@ -1320,12 +1367,12 @@ function initLive() {
   Object.assign(state, {
     idx: 0, playing: true, filterNode: null, selectedEvent: null, ioExpanded: {}, thinkOpen: {},
     turnNo: 1, seqOffset: 0, currentStart: 0, timeOffset: 0, traceScope: 'all',
-    liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '',
+    liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '', agentReasoning: {},
     livePhase: null, turnDurationMs: 0, doneLoops: 0
   });
   $('metaTask').textContent = LIVE_SESSION.task;
   $('metaSessionId').textContent = LIVE_SESSION.sessionId || '待分配';
-  $('metaChannel').textContent = 'agent / deepseek + tools';
+  $('metaChannel').textContent = 'agent / deepseek + tools + subagents';
   $('chatHint').textContent = 'SESSION // 多轮对话';
   updateScopeBtn();
   updateSend();

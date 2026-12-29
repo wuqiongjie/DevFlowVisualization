@@ -9,7 +9,7 @@ from .runner import run_agent
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description="DeepSeek 单次对话 Agent（支持天气与 MCP 工具调用）")
+    parser = argparse.ArgumentParser(description="DeepSeek 单次对话 Agent（支持天气、MCP 工具与子 Agent 委派）")
     parser.add_argument("message", help="要发送的单条消息")
     args = parser.parse_args()
 
@@ -20,13 +20,17 @@ async def main() -> None:
         await mcp.start()
         async for kind, data in run_agent(args.message, mcp=mcp):
             if kind == "delta":
-                parts.append(data["content"])
+                if not data.get("agentId"):
+                    parts.append(data["content"])
             elif kind == "reset":
-                parts = []
+                if not data.get("agentId"):
+                    parts = []
             elif kind == "span":
                 ev = data["event"]
                 if ev["kind"] == "tool" and not ev.get("active"):
                     print(f"[TOOL] {ev['tool']} · {ev['title']}")
+                elif ev["kind"] == "subagent" and not ev.get("active"):
+                    print(f"[SUBAGENT] {ev.get('agentName') or ev.get('tool')} · {ev['title']}")
             elif kind == "done":
                 meta = data
             elif kind == "error":
@@ -40,6 +44,7 @@ async def main() -> None:
     print(
         f"\n--- model={meta.get('model', '')} loops={meta.get('loops', 0)} "
         f"tools={','.join(meta.get('tools') or []) or '-'} "
+        f"subagents={len(meta.get('subagents') or [])} "
         f"prompt={usage.get('prompt_tokens', 0)} "
         f"completion={usage.get('completion_tokens', 0)} "
         f"cost≈¥{float(meta.get('cost_cny') or 0):.6f} ---"
