@@ -1,6 +1,6 @@
 # Runner 执行循环流程（`agent/runner.py`）
 
-> 本文依据当前源码逐项核对，描述**现有单次对话 Agent** 的执行循环与事件时序；多轮对话改造设计见 `multi-turn-chat.md`，已实现能力清单见 `features.md`。行号以本文撰写时的 `runner.py`（402 行）为准。
+> 本文依据多轮改造前的源码逐项核对，记录**基线版单次对话 Agent** 的执行循环与事件时序，作为改造对照快照；当前多轮实现见 `multi-turn-chat.md` 与 `features.md`，行号以本文撰写时的 `runner.py`（402 行）为准。
 
 ## 1. 入口与初始化
 

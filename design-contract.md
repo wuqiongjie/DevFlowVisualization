@@ -82,7 +82,7 @@
 - 工业风方向按「工厂 HMI / 机柜控制台」专业默认值代答：水泥金属灰基底 + 安全黄警示强调 + 硬角铆钉与黑黄斜纹，不采用浅色水泥砖墙或锈蚀做旧等强装饰路线
 - 主色选安全黄 `#f0a500`，语义色按工业指示灯（绿/红）与钢蓝仪表色派生
 - 未引入未授权字体与外网图片；全部视觉离线可用
-- 真实模式为 Python FastAPI + DeepSeek 单次对话 + 天气工具调用：无历史、无记忆，模型按 OpenAI function calling 决策调用 `get_weather`（Open-Meteo，免费无需密钥）；SSE 流式推送 user / context / llm / tool:weather / answer 真实事件与回答增量；每个事件均携带 `payload.input` / `payload.output`，LLM 输入为实际请求体（model、messages、tools、thinking、stream），输出为工具调用决策或回答文本；真实 token 用量与按峰谷单价估算的人民币费用，超长文本截断至 8000 字符并标注原始长度
+- 真实模式为 Python FastAPI + DeepSeek 服务端内存会话多轮对话 + 天气/MCP 工具调用：同会话保留完整历史与工具调用闭环，模型按 OpenAI function calling 决策调用 `get_weather`（Open-Meteo，免费无需密钥）及 MCP 只读工具；SSE 流式推送 user / context / llm / tool:* / answer 真实事件与回答增量，右侧执行流水与时间线按轮累加；每个事件均携带 `payload.input` / `payload.output`，LLM 输入为实际请求体（model、messages、tools、thinking、stream），输出为工具调用决策或回答文本；真实 token 用量与按峰谷单价估算的人民币费用，超长文本截断至 8000 字符并标注原始长度
 - 已移除全部内置 demo 会话、对话选择下拉与 `#S01` 类锚点；界面仅呈现真实执行链路，保留联动筛选、暂停/重放与 100vh 无页面滚动约束
 
 ## 9. 成稿自检

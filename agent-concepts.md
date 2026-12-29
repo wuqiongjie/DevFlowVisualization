@@ -149,21 +149,22 @@ flowchart TD
 
 ## 4. 与本项目实现的映射
 
-本项目的真实运行时为 Python FastAPI + DeepSeek 单次对话 Agent，当前刻意保持**无历史上下文、无记忆、无多智能体**的最小闭环，以便清晰呈现一次通用循环。
+本项目的真实运行时为 Python FastAPI + DeepSeek 的多轮对话 Agent：通过服务端内存会话保存完整的 `messages` 历史与工具调用闭环，支持可选按轮裁剪控制上下文长度；**不做跨会话长期记忆、摘要式压缩与多智能体**，以便清晰呈现「感知 → 推理 → 行动 → 观察」的通用循环。
 
 | 通用概念 | 本项目落点 | 说明 |
 |---|---|---|
-| Host / Runtime | `agent/runner.py` | 驱动最多 5 轮的循环，维护 messages、分发工具、判断终止 |
+| Host / Runtime | `agent/runner.py` + `agent/session.py` | 驱动最多 5 轮的循环，维护工作副本消息、分发工具、判断终止；会话存储以事务方式提交/回滚历史 |
 | Augmented LLM | `agent/deepseek.py` + `agent/tools.py` + `agent/mcp_client.py` | OpenAI 兼容 Chat Completions，叠加内置天气工具与 MCP 工具 |
 | Function Calling | `get_weather(city)` / MCP tools 转 function schema | `tool_calls` 决策由模型给出，宿主执行后回填 `role=tool` 消息 |
 | MCP Host / Client / Server | `agent/mcp_client.py` | 常驻 stdio `MCPManager`；Host 内执行只读白名单过滤；`initialize` → `tools/list` → `tools/call` |
-| 感知 / 规划 / 行动 / 观察 | `context` → `llm` → `tool:*` → 下一圈 `llm` | `kind=phase` 推动左侧回复卡状态机，`kind=span` 记录每步载荷 |
+| 感知 / 规划 / 行动 / 观察 | `context` → `llm` → `tool:*` → 下一圈 `llm` | `kind=phase` 推动左侧回复卡状态机，`kind=span` 记录每步载荷；`context` 的 INPUT 为真实历史 + 当前 user |
 | 执行轨迹 / 载荷 | `agent/trace.py` | 统一 `Event/Span` 模型；`payload.input` / `payload.output` 记录真实请求体与返回内容，超长截断至 8000 字符 |
 | 流式输出 | `agent/server.py` (`POST /api/chat/stream`) | SSE 事件类型 `span / phase / delta / reasoning / reset / done / error`；`span` 按 `seq` upsert（工具先 `active=true` 再同 `seq` 覆盖结果） |
-| Trace / Span / Event 可视化 | `index.html` | 右侧「执行流水 + 时间线 + Span 详情」联动；重放按事件序列重建轨迹 |
-| Token 用量与费用 | `agent/trace.py` + 底部控制条 | 真实 token 统计与按峰谷单价估算的人民币 `¥` 费用 |
-| 记忆 / 上下文工程 | **未实现** | 仅发送当前一条 user 消息，无历史、无短期/长期记忆 |
-| Plan-and-Execute / Reflection / Multi-Agent | **未实现** | 当前为 ReAct 变体（单次对话 + 工具调用循环） |
+| Trace / Span / Event 可视化 | `index.html` | 左侧多轮回执卡、右侧「执行流水 + 时间线 + Span 详情」按轮累加联动；可切换「全部轮次 / 只看本轮」与重放 |
+| Token 用量与费用 | `agent/trace.py` + 底部控制条 | 真实 token 统计与按峰谷单价估算的人民币 `¥` 费用，底栏显示会话累计轮次 |
+| 短期记忆 / 上下文工程 | `agent/session.py` | 已实现服务端内存会话（OpenAI `messages` 数组为唯一真源），按 `session_id` 续接历史；可选 `SESSION_TRIM_ENABLED=enabled` 按整轮淘汰并对超长 `tool` 结果做字段级截断，Context Span 同时给出裁剪预览 |
+| 长期记忆 / 摘要式压缩 | **未实现** | 会话仅存于进程内存，重启即清空；无跨会话持久化、向量检索与模型摘要续写 |
+| Plan-and-Execute / Reflection / Multi-Agent | **未实现** | 当前为 ReAct 变体（多轮对话 + 工具调用循环） |
 
 ---
 

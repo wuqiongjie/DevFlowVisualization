@@ -181,6 +181,11 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .filter-chip:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
 .filter-chip:active { background: var(--accent-mid); color: var(--text); }
 .filter-chip.show { display: inline-flex; }
+.scope-btn {
+  padding: 2px 8px; font-size: var(--fs-tag); letter-spacing: .06em;
+  border-color: var(--accent-mid); color: var(--accent);
+}
+.scope-btn.is-turn { background: var(--accent); color: #16181a; border-color: var(--accent); }
 .empty {
   padding: 28px 12px; text-align: center; color: var(--text-3);
   font-size: var(--fs-caption); font-family: var(--font-mono);
@@ -249,6 +254,11 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   padding: 1px 6px; background: var(--st-color); color: #16181a;
   font: 700 var(--fs-tag)/1.6 var(--font-mono); letter-spacing: .08em; white-space: nowrap;
 }
+.ac-turn {
+  padding: 1px 5px; border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent);
+  font: 700 var(--fs-tag)/1.6 var(--font-mono); letter-spacing: .06em; white-space: nowrap;
+}
+.msg-role .ac-turn { padding: 0 4px; }
 .ac-title { font-size: 12px; font-weight: 700; color: var(--text); letter-spacing: .03em; white-space: nowrap; }
 .ac-time { margin-left: auto; font: 10px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ac-think-wrap { padding: 10px 11px 0; }
@@ -512,7 +522,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 
     <div class="flow-col">
       <section class="panel">
-        <div class="panel-head"><span class="panel-idx">02</span>执行流水 <span class="filter-chip" id="filterChip"></span><span class="hint" id="feedHint">点击任一事件查看 Span 详情</span></div>
+        <div class="panel-head"><span class="panel-idx">02</span>执行流水 <span class="filter-chip" id="filterChip"></span><span class="hint" id="feedHint">点击任一事件查看 Span 详情</span><button id="scopeBtn" type="button" class="scope-btn" title="切换轨迹显示范围">全部轮次</button></div>
         <div class="feed" id="feed"></div>
       </section>
       <div class="right-stack">
@@ -541,6 +551,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
       <div class="metric"><span class="metric-k">CALLS</span><span class="metric-v" id="callCount">0</span></div>
       <div class="metric"><span class="metric-k">TOKENS IN / OUT</span><span class="metric-v"><span id="tokenIn">0</span> <i>/</i> <span id="tokenOut">0</span></span></div>
       <div class="metric"><span class="metric-k">COST ¥</span><span class="metric-v" id="costVal">¥0.0000</span></div>
+      <div class="metric"><span class="metric-k">TURNS</span><span class="metric-v" id="turnPill">0</span></div>
       <div class="metric loop-metric"><span class="metric-k">LOOP</span><span class="metric-v" id="loopPill">0 / 12</span></div>
     </div>
   </footer>
@@ -562,7 +573,7 @@ const KIND_CODE = {
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8000';
 const LIVE_SESSION = {
   id: 'LIVE', label: 'LIVE · 工具调用', task: '多轮对话 + 天气 / MCP 工具调用（DeepSeek）',
-  sessionId: null, events: []
+  sessionId: null, events: [], turns: [], eventsByTurn: []
 };
 
 let EVENTS = [];
@@ -573,13 +584,27 @@ const state = {
   idx: 0, playing: true, filterNode: null, selectedEvent: null,
   calls: 0, tokensIn: 0, tokensOut: 0, cost: 0, ioExpanded: {}, lastDetailPaint: 0,
   busy: false, liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '', controller: null,
-  livePhase: null, thinkExpanded: true, stickChat: true, turnStartedAt: 0, turnDurationMs: 0, doneLoops: 0
+  livePhase: null, thinkExpanded: true, thinkOpen: {}, stickChat: true,
+  turnStartedAt: 0, turnDurationMs: 0, doneLoops: 0,
+  turnNo: 1, seqOffset: 0, currentStart: 0, timeOffset: 0, traceScope: 'all'
 };
 const MCP_NODES = { 'tool:fs': 1, 'tool:fetch': 1 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function fmtTime(ms) { return '00:' + (ms / 1000).toFixed(1).padStart(4, '0'); }
 function fmtDur(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : ms + 'ms'; }
+function fmtTurn(no) { return 'T' + String(no).padStart(2, '0'); }
+function viewStart() { return state.traceScope === 'turn' ? state.currentStart : 0; }
+function sumEventSpans(list) {
+  return list.reduce((acc, ev) => {
+    if (ev && ev.span) {
+      acc.tokensIn += ev.span.input || 0;
+      acc.tokensOut += ev.span.output || 0;
+      acc.cost += ev.span.cost || 0;
+    }
+    return acc;
+  }, { tokensIn: 0, tokensOut: 0, cost: 0 });
+}
 
 function recomputeStats() {
   const items = EVENTS.slice(0, state.idx);
@@ -601,7 +626,9 @@ function renderTop() {
   $('tokenIn').textContent = state.tokensIn.toLocaleString();
   $('tokenOut').textContent = state.tokensOut.toLocaleString();
   $('costVal').textContent = '¥' + state.cost.toFixed(4);
-  const loop = state.idx ? EVENTS[state.idx - 1].loop : 0;
+  $('turnPill').textContent = LIVE_SESSION.turns.length + (state.busy ? 1 : 0);
+  const start = viewStart();
+  const loop = state.idx > start && EVENTS[state.idx - 1] ? EVENTS[state.idx - 1].loop : 0;
   $('loopPill').textContent = loop + ' / ' + TOTAL_LOOPS;
   $('pauseBtn').textContent = state.playing ? '暂停' : '继续';
   const finished = !state.busy && EVENTS.length > 0 && state.idx >= EVENTS.length;
@@ -766,28 +793,83 @@ const SUGGESTIONS = [
   { tag: 'MCP+TOOL', cls: 't-mcp', q: '读取 city.txt 中的城市列表，查询第一个城市的天气' },
 ];
 
+function thinkBlock(reasoning, key, expanded) {
+  if (!reasoning) return '';
+  const idAttr = key === 'live' ? ' id="liveThinkBody"' : ` data-think-body="${key}"`;
+  const cntAttr = key === 'live' ? ' id="liveThinkCnt"' : ` data-think-cnt="${key}"`;
+  return `<div class="ac-think">
+    <button type="button" class="ac-think-head" data-act="think" data-turn="${key}"><span>${expanded ? '▾' : '▸'} REASONING // 思考过程</span><span class="cnt"${cntAttr}>${reasoning.length} 字</span></button>
+    <div class="ac-think-body ${expanded ? '' : 'collapsed'}"${idAttr}>${esc(reasoning)}</div>
+  </div>`;
+}
+
+function agentCardHtml(opts) {
+  const st = opts.st;
+  const stats = opts.stats;
+  return `<div class="msg agent">
+    <div class="msg-role">AGENT <span class="ac-turn">${fmtTurn(opts.no)}</span> <i style="background:var(--${st.tone})"></i><span style="font-weight:400;letter-spacing:.06em">// 回复</span></div>
+    <div class="acard tone-${st.tone} ${st.busy ? 'is-busy' : ''}">
+      <div class="ac-hazard"></div>
+      <div class="ac-head">
+        <span class="ac-led ${st.led}"></span>
+        <span class="ac-badge">${st.badge}</span>
+        <span class="ac-title"${opts.isLive ? ' id="acTitle"' : ''}>${st.title}</span>
+        <span class="ac-time"${opts.isLive ? ' id="acTime"' : ''}>${opts.timeStr}</span>
+      </div>
+      ${opts.thinkHtml ? `<div class="ac-think-wrap">${opts.thinkHtml}</div>` : ''}
+      ${opts.contentHtml}
+      <div class="ac-foot">
+        <span>LOOP <b>${stats.loop}</b></span>
+        <span>MCP <b>${stats.mcpCnt}</b></span>
+        <span>TOOL <b>${stats.toolCnt}</b></span>
+        <span>TOK <b>${stats.tokensIn.toLocaleString()}/${stats.tokensOut.toLocaleString()}</b></span>
+        <span class="cost">费用 <b>¥${stats.cost.toFixed(4)}</b></span>
+      </div>
+    </div>
+  </div>`;
+}
+
+function turnStats(events, loops) {
+  const toolEvs = events.filter(e => e && e.kind === 'tool');
+  const mcpCnt = toolEvs.filter(isMcpEvent).length;
+  const sum = sumEventSpans(events);
+  return {
+    loop: loops || Math.max(1, ...events.filter(Boolean).map(e => e.loop || 1)),
+    mcpCnt, toolCnt: toolEvs.length - mcpCnt, ...sum
+  };
+}
+
+function userBubbleHtml(ask, no) {
+  return `<div class="msg user"><div class="msg-role">USER INPUT <span class="ac-turn">${fmtTurn(no)}</span> <i></i></div><div class="bubble">${esc(ask)}</div></div>`;
+}
+
 function renderChat() {
   const box = $('chatBody');
-  const st = resolveStatus();
   let html = '';
-  if (state.liveAsk) {
-    html += `<div class="msg user"><div class="msg-role">USER INPUT <i></i></div><div class="bubble">${esc(state.liveAsk)}</div></div>`;
+  for (const t of LIVE_SESSION.turns) {
+    html += userBubbleHtml(t.ask, t.no);
+    const st = t.error
+      ? { key: 'error', badge: 'ERR', title: '执行失败', tone: 'danger', led: 'led-steady', busy: false }
+      : { key: 'done', badge: 'DONE', title: '回答完成', tone: 'success', led: 'led-steady', busy: false };
+    const content = (t.answer ? `<div class="ac-pad"><div class="ac-answer md">${renderMarkdown(t.answer)}</div></div>` : '')
+      + (t.error ? `<div class="ac-pad"><div class="chat-error" style="margin-top:0">${esc(t.error)}</div></div>` : '')
+      + (!t.answer && !t.error ? '<div class="ac-pad"><div class="md-p" style="color:var(--text-3)">（模型未返回文本内容）</div></div>' : '');
+    html += agentCardHtml({
+      no: t.no, st, isLive: false,
+      thinkHtml: thinkBlock(t.reasoning, String(t.no), state.thinkOpen[t.no] === true),
+      contentHtml: content,
+      timeStr: fmtDur(Math.round(t.durationMs || 0)),
+      stats: turnStats(t.events || [], t.loops),
+    });
   }
-  if (!state.liveAsk && !state.busy) {
-    html += `<div class="standby">
-      <div class="standby-h"><i></i>AGENT STANDBY // 终端待命</div>
-      <div class="standby-p">支持内置天气工具与 MCP 只读文件、网页抓取工具。选择下方示例或直接输入任务，左侧卡片将实时呈现思考、工具调用与生成状态。</div>
-      <div class="standby-label">QUICK PRESETS // 点击填入输入框</div>
-      ${SUGGESTIONS.map(s => `<button type="button" class="sug-btn" data-q="${esc(s.q)}"><span class="sug-tag ${s.cls}">${s.tag}</span><span>${esc(s.q)}</span><span class="sug-arrow">→</span></button>`).join('')}
-    </div>`;
-  } else {
+
+  if (state.liveAsk) {
+    const st = resolveStatus();
+    html += userBubbleHtml(state.liveAsk, state.turnNo);
     // 重放推进中（非实时流式且未到最后一个事件）只展示骨架与状态流转，回复正文与思考过程留到最终完成时再显示
     const stepping = !state.busy && state.idx < EVENTS.length;
     const thinkHtml = (!stepping && state.liveReasoning)
-      ? `<div class="ac-think">
-          <button type="button" class="ac-think-head" data-act="think"><span>${state.thinkExpanded ? '▾' : '▸'} REASONING // 思考过程</span><span class="cnt" id="liveThinkCnt">${state.liveReasoning.length} 字</span></button>
-          <div class="ac-think-body ${state.thinkExpanded ? '' : 'collapsed'}" id="liveThinkBody">${esc(state.liveReasoning)}</div>
-        </div>` : '';
+      ? thinkBlock(state.liveReasoning, 'live', state.thinkExpanded) : '';
     let contentHtml = '';
     const showAnswer = !stepping && state.liveAnswer && (state.busy || state.idx >= EVENTS.length || st.key === 'generating');
     if (showAnswer) {
@@ -801,53 +883,31 @@ function renderChat() {
     if (state.liveError) {
       contentHtml += `<div class="ac-pad"><div class="chat-error" style="margin-top:0">${esc(state.liveError)}</div></div>`;
     }
-
-    const visibleEvs = EVENTS.slice(0, state.idx).filter(Boolean);
-    const toolEvs = visibleEvs.filter(e => e.kind === 'tool');
-    const mcpCnt = toolEvs.filter(isMcpEvent).length;
-    const toolCnt = toolEvs.length - mcpCnt;
+    const visibleEvs = EVENTS.slice(state.seqOffset, state.idx).filter(Boolean);
     const curLoop = st.key === 'done' ? (state.doneLoops || TOTAL_LOOPS) : (EVENTS[state.idx - 1] ? EVENTS[state.idx - 1].loop : 1);
     let elapsedMs = state.turnDurationMs;
     if (!elapsedMs) {
       if (st.busy && state.turnStartedAt) elapsedMs = Math.max(0, Date.now() - state.turnStartedAt);
       else elapsedMs = visibleEvs.reduce((n, e) => n + (e.dur || 0), 0);
     }
-    const timeStr = fmtDur(Math.round(elapsedMs));
+    html += agentCardHtml({
+      no: state.turnNo, st, isLive: true,
+      thinkHtml, contentHtml, timeStr: fmtDur(Math.round(elapsedMs)),
+      stats: turnStats(visibleEvs, curLoop),
+    });
+  }
 
-    html += `<div class="msg agent">
-      <div class="msg-role">AGENT <i style="background:var(--${st.tone})"></i><span style="font-weight:400;letter-spacing:.06em">// 回复</span></div>
-      <div class="acard tone-${st.tone} ${st.busy ? 'is-busy' : ''}">
-        <div class="ac-hazard"></div>
-        <div class="ac-head">
-          <span class="ac-led ${st.led}"></span>
-          <span class="ac-badge">${st.badge}</span>
-          <span class="ac-title" id="acTitle">${st.title}</span>
-          <span class="ac-time" id="acTime">${timeStr}</span>
-        </div>
-        ${thinkHtml ? `<div class="ac-think-wrap">${thinkHtml}</div>` : ''}
-        ${contentHtml}
-        <div class="ac-foot">
-          <span>LOOP <b>${curLoop}</b></span>
-          <span>MCP <b>${mcpCnt}</b></span>
-          <span>TOOL <b>${toolCnt}</b></span>
-          <span>TOK <b>${state.tokensIn.toLocaleString()}/${state.tokensOut.toLocaleString()}</b></span>
-          <span class="cost">费用 <b>¥${state.cost.toFixed(4)}</b></span>
-        </div>
-      </div>
+  if (!LIVE_SESSION.turns.length && !state.liveAsk) {
+    html += `<div class="standby">
+      <div class="standby-h"><i></i>AGENT STANDBY // 终端待命</div>
+      <div class="standby-p">支持内置天气工具与 MCP 只读文件、网页抓取工具。选择下方示例或直接输入任务，左侧卡片将实时呈现思考、工具调用与生成状态。</div>
+      <div class="standby-label">QUICK PRESETS // 点击填入输入框</div>
+      ${SUGGESTIONS.map(s => `<button type="button" class="sug-btn" data-q="${esc(s.q)}"><span class="sug-tag ${s.cls}">${s.tag}</span><span>${esc(s.q)}</span><span class="sug-arrow">→</span></button>`).join('')}
     </div>`;
   }
-  html += '<div class="chat-divider">// 单次对话无历史 · 工具：get_weather / MCP filesystem（只读）/ MCP fetch</div>';
+  html += `<div class="chat-divider">// 会话累计 ${LIVE_SESSION.turns.length} 轮 · 工具：get_weather / MCP filesystem（只读）/ MCP fetch</div>`;
   box.innerHTML = html;
-  if (state.stickChat) {
-    const card = box.querySelector('.acard');
-    if (card) {
-      const topInBox = card.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-      if (topInBox - 12 < box.scrollTop || st.key === 'done') box.scrollTop = Math.max(0, topInBox - 12);
-      else box.scrollTop = box.scrollHeight;
-    } else {
-      box.scrollTop = box.scrollHeight;
-    }
-  }
+  if (state.stickChat) box.scrollTop = box.scrollHeight;
 
   box.querySelectorAll('.sug-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -856,17 +916,16 @@ function renderChat() {
       $('chatInput').focus();
     });
   });
-  const thinkBtn = box.querySelector('[data-act="think"]');
-  if (thinkBtn) {
-    thinkBtn.addEventListener('click', () => {
-      state.thinkExpanded = !state.thinkExpanded;
-      const body = $('liveThinkBody');
-      if (body) {
-        body.classList.toggle('collapsed', !state.thinkExpanded);
-        thinkBtn.querySelector('span').textContent = (state.thinkExpanded ? '▾' : '▸') + ' REASONING // 思考过程';
-      }
+  box.querySelectorAll('[data-act="think"]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.turn;
+      const expanded = key === 'live' ? !state.thinkExpanded : !state.thinkOpen[key];
+      if (key === 'live') state.thinkExpanded = expanded; else state.thinkOpen[key] = expanded;
+      const body = key === 'live' ? $('liveThinkBody') : box.querySelector(`[data-think-body="${key}"]`);
+      if (body) body.classList.toggle('collapsed', !expanded);
+      btn.querySelector('span').textContent = (expanded ? '▾' : '▸') + ' REASONING // 思考过程';
     });
-  }
+  });
 }
 
 function updateSend() {
@@ -884,9 +943,11 @@ function updateSend() {
 
 function renderFeed() {
   const feed = $('feed');
-  const items = EVENTS.slice(0, state.idx);
+  const start = viewStart();
+  const items = [];
+  for (let i = start; i < state.idx; i++) if (EVENTS[i]) items.push([i, EVENTS[i]]);
   if (!items.length) { feed.innerHTML = '<div class="empty">等待事件流入…</div>'; return; }
-  feed.innerHTML = items.map((ev, i) => {
+  feed.innerHTML = items.map(([i, ev]) => {
     const hidden = state.filterNode && ev.node !== state.filterNode;
     const active = ev.active && i === state.idx - 1;
     const cls = ['feed-item', hidden ? 'hidden' : '', ev.error ? 'is-error' : (active ? 'active' : 'is-done'), state.selectedEvent === i ? 'selected' : ''].join(' ');
@@ -897,7 +958,7 @@ function renderFeed() {
       <span class="feed-time">${fmtTime(ev.off)}</span>
       <span class="feed-kind ${kindClass}">${code}</span>
       <div class="feed-body"><div class="feed-title">${esc(ev.title)}</div>
-      <div class="feed-meta">${(NAMES[ev.node] || ev.node)} · 第 ${ev.loop} 圈</div></div>
+      <div class="feed-meta">${fmtTurn(ev.turnNo || 1)} · ${(NAMES[ev.node] || ev.node)} · 第 ${ev.loop} 圈</div></div>
       <span class="feed-dur">${fmtDur(ev.dur)}</span></div>`;
   }).join('');
   if (!state.filterNode) feed.scrollTop = feed.scrollHeight;
@@ -924,15 +985,17 @@ function renderFeed() {
 
 function renderTimeline() {
   const el = $('timeline');
-  const items = EVENTS.slice(0, state.idx);
+  const start = viewStart();
+  const items = [];
+  for (let i = start; i < state.idx; i++) if (EVENTS[i]) items.push([i, EVENTS[i]]);
   $('tlTicks').innerHTML = [0, .25, .5, .75, 1].map(p => (MAX_OFF * p / 1000).toFixed(1) + 's').join('');
   if (!items.length) { el.innerHTML = '<div class="empty">暂无时间线数据</div>'; return; }
   const scale = 100 / MAX_OFF;
-  el.innerHTML = items.map((ev, i) => {
+  el.innerHTML = items.map(([i, ev]) => {
     const left = (ev.off * scale).toFixed(2);
     const width = Math.max((ev.dur * scale).toFixed(2), 0.8);
     return `<div class="tl-row ${state.selectedEvent === i ? 'selected' : ''}" data-i="${i}" tabindex="0" role="button">
-      <span class="tl-name" title="${esc(ev.title)}">${(NAMES[ev.node] || ev.node)}</span>
+      <span class="tl-name" title="${esc(ev.title)}">${fmtTurn(ev.turnNo || 1)} · ${(NAMES[ev.node] || ev.node)}</span>
       <div class="tl-track"><div class="tl-bar ${ev.kind}" style="left:${left}%;width:${width}%"></div></div>
       <span class="tl-dur">${fmtDur(ev.dur)}</span></div>`;
   }).join('');
@@ -981,7 +1044,7 @@ function renderDetail() {
   let html = `<div class="detail-head"><i class="detail-led ${ev.active ? 'active' : ''}"></i>
       <span class="detail-title">${(NAMES[ev.node] || ev.node)}</span>
       <span class="status-tag ${ev.error ? 'error' : (ev.active ? 'active' : '')}">${status}</span></div>
-    <div class="detail-sub">#${String(i + 1).padStart(2, '0')} · ${esc(ev.title)}</div>
+    <div class="detail-sub">${fmtTurn(ev.turnNo || 1)} / #${String(i + 1).padStart(2, '0')} · ${esc(ev.title)}</div>
     <div class="detail-desc">${esc(ev.desc)}</div>`;
   if (ev.span) {
     html += `<div><span class="file-tag">${esc(ev.span.file)}</span></div>
@@ -1036,7 +1099,7 @@ function tick() {
 function start() { stopTimer(); state.playing = true; tick(); }
 function replay() {
   if (state.busy || !EVENTS.length) return;
-  Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null, ioExpanded:{}, livePhase:null, stickChat:true});
+  Object.assign(state, {idx:viewStart(), playing:true, filterNode:null, selectedEvent:null, ioExpanded:{}, livePhase:null, stickChat:true});
   $('feed').innerHTML = '';
   $('timeline').innerHTML = '';
   render();
@@ -1053,8 +1116,13 @@ $('replayBtn').addEventListener('click', replay);
 $('filterChip').addEventListener('click', () => { state.filterNode = null; render(); });
 
 function upsertLiveEvent(seq, ev) {
-  const i = seq - 1;
+  const i = state.seqOffset + seq - 1;
+  ev.off = state.timeOffset + ev.off;
+  ev.turnNo = state.turnNo;
   EVENTS[i] = ev;
+  const byTurn = LIVE_SESSION.eventsByTurn[state.turnNo - 1]
+    || (LIVE_SESSION.eventsByTurn[state.turnNo - 1] = []);
+  byTurn[seq - 1] = ev;
   MAX_OFF = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.off + e.dur));
   TOTAL_LOOPS = Math.max(1, ...EVENTS.filter(Boolean).map(e => e.loop));
   if (ev.active && ev.kind === 'llm') {
@@ -1078,12 +1146,13 @@ async function sendChat() {
   const text = $('chatInput').value.trim();
   if (!text || state.busy) return;
   stopTimer();
-  EVENTS = [];
-  LIVE_SESSION.events = EVENTS;
-  MAX_OFF = 1;
-  TOTAL_LOOPS = 1;
+  state.seqOffset = EVENTS.length;
+  state.currentStart = state.seqOffset;
+  state.turnNo = LIVE_SESSION.turns.length + 1;
+  LIVE_SESSION.eventsByTurn[state.turnNo - 1] = [];
+  if (state.traceScope === 'turn') state.idx = state.seqOffset;
   Object.assign(state, {
-    idx: 0, playing: true, filterNode: null, selectedEvent: null, ioExpanded: {},
+    playing: true, filterNode: null, selectedEvent: null, ioExpanded: {},
     busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '',
     livePhase: { phase: 'preparing', round: 1 }, thinkExpanded: true, stickChat: true,
     turnStartedAt: Date.now(), turnDurationMs: 0, doneLoops: 0,
@@ -1215,9 +1284,32 @@ async function sendChat() {
     state.busy = false;
     state.controller = null;
     if (!state.turnDurationMs && state.turnStartedAt) state.turnDurationMs = Date.now() - state.turnStartedAt;
+    const turnEvents = LIVE_SESSION.eventsByTurn[state.turnNo - 1] || [];
+    if (state.liveAsk) {
+      const sum = sumEventSpans(turnEvents);
+      LIVE_SESSION.turns.push({
+        no: state.turnNo, ask: state.liveAsk, answer: state.liveAnswer,
+        reasoning: state.liveReasoning, phase: state.livePhase,
+        durationMs: state.turnDurationMs, loops: state.doneLoops,
+        error: state.liveError, events: turnEvents, ...sum
+      });
+      state.timeOffset = Math.max(state.timeOffset, ...turnEvents.filter(Boolean).map(e => e.off + e.dur), 0);
+      state.seqOffset = EVENTS.length;
+      if (turnEvents.length) state.currentStart = state.seqOffset - turnEvents.length;
+      Object.assign(state, {
+        liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '',
+        livePhase: null, turnDurationMs: 0, doneLoops: 0
+      });
+    }
     updateSend();
     render();
   }
+}
+
+function updateScopeBtn() {
+  const btn = $('scopeBtn');
+  btn.textContent = state.traceScope === 'turn' ? '只看本轮' : '全部轮次';
+  btn.classList.toggle('is-turn', state.traceScope === 'turn');
 }
 
 function initLive() {
@@ -1225,11 +1317,17 @@ function initLive() {
   EVENTS = LIVE_SESSION.events;
   MAX_OFF = 1;
   TOTAL_LOOPS = 1;
-  Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null, ioExpanded:{}});
+  Object.assign(state, {
+    idx: 0, playing: true, filterNode: null, selectedEvent: null, ioExpanded: {}, thinkOpen: {},
+    turnNo: 1, seqOffset: 0, currentStart: 0, timeOffset: 0, traceScope: 'all',
+    liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '',
+    livePhase: null, turnDurationMs: 0, doneLoops: 0
+  });
   $('metaTask').textContent = LIVE_SESSION.task;
   $('metaSessionId').textContent = LIVE_SESSION.sessionId || '待分配';
   $('metaChannel').textContent = 'agent / deepseek + tools';
   $('chatHint').textContent = 'SESSION // 多轮对话';
+  updateScopeBtn();
   updateSend();
   render();
 }
@@ -1248,12 +1346,19 @@ async function resetSession() {
   }
   LIVE_SESSION.sessionId = null;
   LIVE_SESSION.events = [];
-  Object.assign(state, {
-    liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '',
-    livePhase: null, turnDurationMs: 0, doneLoops: 0
-  });
+  LIVE_SESSION.turns = [];
+  LIVE_SESSION.eventsByTurn = [];
   initLive();
 }
+
+$('scopeBtn').addEventListener('click', () => {
+  state.traceScope = state.traceScope === 'all' ? 'turn' : 'all';
+  const start = viewStart();
+  if (state.idx < start) state.idx = start;
+  if (state.selectedEvent !== null && state.selectedEvent < start) state.selectedEvent = null;
+  updateScopeBtn();
+  render();
+});
 
 $('chatInput').addEventListener('input', updateSend);
 $('chatInput').addEventListener('keydown', e => {

@@ -1,8 +1,8 @@
 # DevFlowVisualization
 
-Agent 执行流程可视化站点 + Python 单次对话 Agent。左侧会话终端输入一条消息，右侧以统一 Span/Event 模型实时展示真实执行流水、时间线与 Span 详情。
+Agent 执行流程可视化站点 + Python 多轮对话 Agent。左侧会话终端可连续提问，右侧以统一 Span/Event 模型按轮累加展示真实执行流水、时间线与 Span 详情。
 
-当前真实 Agent 为**单次对话 + 天气与 MCP 工具调用**：只发送当前一条 user 消息，无历史上下文、无记忆；模型可通过 OpenAI 函数调用协议调用内置 `get_weather`（天气实况与未来 3 天预报）以及通过 MCP stdio 接入的 Filesystem（只读）与 Fetch 工具，再基于工具结果生成回答，并通过 SSE 流式返回执行轨迹、回答与真实 token 用量。
+当前真实 Agent 为**服务端内存会话的多轮对话 + 天气与 MCP 工具调用**：同一 `session_id` 下每轮请求都会携带此前各轮完整的 `user` / `assistant` 与工具调用闭环，支持指代消解与任务延续；模型可通过 OpenAI 函数调用协议调用内置 `get_weather`（天气实况与未来 3 天预报）以及通过 MCP stdio 接入的 Filesystem（只读）与 Fetch 工具，再基于工具结果生成回答，并通过 SSE 流式返回执行轨迹、回答与真实 token 用量。会话仅存在于服务端内存，进程重启后清空；可选开启按轮裁剪控制上下文长度。
 
 Span 详情检查器除模型、token、费用、耗时外，还展示每个事件的 **INPUT / OUTPUT 载荷**（可展开、复制）：LLM 节点列出实际发给 DeepSeek 的请求体（model、messages、tools、thinking、stream）与决策/回答文本，工具/上下文等节点列出对应入参与返回内容；流式回答过程中 OUTPUT 随增量实时刷新。
 
@@ -55,9 +55,9 @@ python -m uvicorn agent.server:app --reload
 - 文件类工具事件 `node=tool:fs`，网页抓取 `node=tool:fetch`，INPUT 展示标准 MCP JSON-RPC `tools/call` 请求体，OUTPUT 为统一封装的工具返回；回填给模型的文本上限 12000 字符（超出自动截断标注）；
 - 所有工具调用（含内置 `get_weather`）均先推送一条 `active=true` 的工具 Span（带 `channel: "mcp" | "builtin"` 与 `phase` 阶段事件），工具执行结束后再以相同 `seq` 推送最终结果 Span，前端据此在左侧回执卡片实时展示「正在调用 MCP / 正在调用内置工具」。
 
-会话窗回复为合并的单张工业卡片：状态区只保留顶部标题栏（铭牌 `RUN`/`DONE`/`ERR` + 阶段标题 + 实时计时），状态色严格只有三种（进行中安全黄、成功工业绿、失败警示红）；标题栏下方同卡展示可折叠思考过程（如有）、轻量 Markdown 正文（代码块/表格/列表）与底部 token/费用回执。待机时提供 TOOL / MCP / 组合工具快捷预设。
+会话窗按轮展示多张工业回执卡（`T01 / T02 …` 轮次铭牌）：每张卡状态区只保留顶部标题栏（铭牌 `RUN`/`DONE`/`ERR` + 阶段标题 + 实时计时），状态色严格只有三种（进行中安全黄、成功工业绿、失败警示红）；标题栏下方同卡展示可折叠思考过程（如有）、轻量 Markdown 正文（代码块/表格/列表）与底部 token/费用回执。待机时提供 TOOL / MCP / 组合工具快捷预设；输入区「新会话」按钮清空服务端会话与本地轨迹。右侧执行流水与时间线按轮累加，面板头可切换「全部轮次 / 只看本轮」。
 
-## 命令行单次对话
+## 命令行单次调用
 
 ```bash
 python -m agent "北京今天天气怎么样？"
@@ -79,6 +79,11 @@ CLI 打印工具调用记录、回答及模型、圈数、工具名、输入/输
 | `DEEPSEEK_REASONING_EFFORT` | `low` | 思考强度，仅思考模式开启时生效 |
 | `WEATHER_TIMEOUT` | `10` | 天气查询单次 HTTP 超时（秒） |
 | `MCP_FS_ALLOWED_DIR` | 项目根目录 | MCP Filesystem 允许访问的根目录（留空或不填则取项目根目录） |
+| `SESSION_TTL_MINUTES` | `30` | 会话空闲回收时间（分钟） |
+| `MAX_SESSIONS` | `100` | 内存会话数量上限（LRU 淘汰） |
+| `MAX_HISTORY_TURNS` | `10` | 启用裁剪时最多保留的历史轮数 |
+| `MAX_HISTORY_CHARS` | `48000` | 启用裁剪时历史消息的字符预算 |
+| `SESSION_TRIM_ENABLED` | `disabled` | 设为 `enabled` 开启按轮裁剪；关闭时保留全量历史，Context Span 的 `OUTPUT` 仍给出裁剪预览 |
 | `HOST` / `PORT` | `127.0.0.1` / `8000` | 服务监听地址与端口 |
 | `DEEPSEEK_PRICE_*` | `deepseek-flash` 峰谷价 | 人民币 / 百万 token 单价，可按账号协议价覆盖 |
 
@@ -87,11 +92,12 @@ CLI 打印工具调用记录、回答及模型、圈数、工具名、输入/输
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 托管 `index.html` |
-| `GET /api/health` | 返回密钥是否已配置、当前模型与已注册工具列表 |
-| `POST /api/chat` | 非流式单次对话，返回 `answer`、`usage`、`cost_cny`、`events`、`loops`、`tools` |
-| `POST /api/chat/stream` | SSE 流式对话，事件类型：`span`（按 `seq` upsert，工具含执行前 `active=true` 与完成后替换两帧，附 `channel`）、`phase`（`thinking` / `reasoning` / `generating` / `tool_planning` / `mcp_call` / `tool_call`，含 `round` 及工具名、server、参数摘要）、`delta`、`reasoning`、`reset`、`done`、`error` |
+| `GET /api/health` | 返回密钥是否已配置、当前模型、已注册工具列表与活跃会话统计 `sessions` |
+| `POST /api/chat` | 非流式多轮对话，返回 `answer`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tools` |
+| `POST /api/chat/stream` | SSE 流式多轮对话，事件类型：`span`（按 `seq` upsert，工具含执行前 `active=true` 与完成后替换两帧，附 `channel`）、`phase`（`thinking` / `reasoning` / `generating` / `tool_planning` / `mcp_call` / `tool_call`，含 `round` 及工具名、server、参数摘要）、`delta`、`reasoning`、`reset`、`done`、`error` |
+| `POST /api/session/reset` | 清空指定会话的历史与轮次汇总，请求体 `{"session_id": "..."}`，不存在时幂等成功 |
 
-请求体统一为 `{"message": "你的问题"}`。`.env` 在每次请求时读取，保存后无需重启服务即可生效。
+请求体为 `{"message": "你的问题", "session_id": "可选"}`：不传 `session_id` 时服务端新建会话，`done` 事件回传 `session_id` 与 `turn` 供下一轮携带；仅成功产出最终回答后提交本轮历史，API 错误或客户端断开均回滚。`.env` 在每次请求时读取，保存后无需重启服务即可生效。
 
 ## 目录结构
 
@@ -103,12 +109,15 @@ agent/
   deepseek.py        # DeepSeek Chat Completions 客户端（流式/非流式 + tool_calls）
   tools.py           # 天气查询工具（Open-Meteo）与 OpenAI 函数调用 schema
   mcp_client.py      # MCP stdio 客户端管理（Filesystem 只读白名单 + Fetch，tools/list 转 function schema）
-  runner.py          # 单次对话 + 工具调用执行循环与统一事件流
+  runner.py          # 多轮对话 + 工具调用执行循环与统一事件流
+  session.py         # 内存会话存储：事务提交/回滚、按轮裁剪与并发锁
   trace.py           # 统一 Event/Span 构造与费用估算
   server.py          # FastAPI 路由与 SSE 服务
-  __main__.py        # 命令行入口
+  __main__.py        # 命令行入口（单次调用）
 requirements.txt     # Python 依赖
 .env.example         # 配置项模板
+tests/               # 会话存储与多轮链路单元测试
+tech-design/         # 功能实现技术方案沉淀
 ```
 
 视觉约定与自检项见 `design-contract.md`。
