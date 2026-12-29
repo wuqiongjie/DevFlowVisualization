@@ -335,6 +335,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .chat-input-box::placeholder { color: var(--text-3); }
 .chat-input-box:focus { border-color: var(--accent); box-shadow: inset 0 1px 3px rgba(0,0,0,.45), 0 0 0 2px var(--accent); }
 .chat-input-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.chat-input-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .chat-placeholder { font-size: var(--fs-caption); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .answer-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-error {
@@ -504,8 +505,8 @@ button:disabled { opacity: .4; cursor: not-allowed; }
       </div>
       <div class="chat-body" id="chatBody"></div>
       <div class="chat-input">
-        <textarea id="chatInput" class="chat-input-box" rows="2" placeholder="&gt; 输入消息，与 Agent 单次对话…" aria-label="输入消息"></textarea>
-        <div class="chat-input-bar"><span class="chat-placeholder" id="chatPlaceholder">输入内容后按 Enter 或点击发送</span><button id="sendBtn" type="button" disabled>发送</button></div>
+        <textarea id="chatInput" class="chat-input-box" rows="2" placeholder="&gt; 输入消息，与 Agent 多轮对话…" aria-label="输入消息"></textarea>
+        <div class="chat-input-bar"><span class="chat-placeholder" id="chatPlaceholder">输入内容后按 Enter 或点击发送</span><div class="chat-input-actions"><button id="newSessionBtn" type="button" title="清空当前会话上下文" disabled>新会话</button><button id="sendBtn" type="button" disabled>发送</button></div></div>
       </div>
     </section>
 
@@ -560,8 +561,8 @@ const KIND_CODE = {
 };
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8000';
 const LIVE_SESSION = {
-  id: 'LIVE', label: 'LIVE · 工具调用', task: '天气 + MCP 工具调用（DeepSeek）',
-  sessionId: 'live_tool_call', events: []
+  id: 'LIVE', label: 'LIVE · 工具调用', task: '多轮对话 + 天气 / MCP 工具调用（DeepSeek）',
+  sessionId: null, events: []
 };
 
 let EVENTS = [];
@@ -874,6 +875,7 @@ function updateSend() {
   $('sendBtn').disabled = !canSend;
   $('pauseBtn').disabled = state.busy;
   $('replayBtn').disabled = state.busy;
+  $('newSessionBtn').disabled = state.busy || !LIVE_SESSION.sessionId;
   const ph = state.livePhase && state.livePhase.phase;
   $('chatPlaceholder').textContent = state.busy
     ? (ph === 'mcp_call' ? '正在执行 MCP 工具…' : ph === 'tool_call' ? '正在执行内置工具…' : ph === 'generating' ? '正在流式生成回答…' : '模型思考与决策中…')
@@ -1078,7 +1080,6 @@ async function sendChat() {
   stopTimer();
   EVENTS = [];
   LIVE_SESSION.events = EVENTS;
-  LIVE_SESSION.sessionId = 'live_' + Date.now().toString(36);
   MAX_OFF = 1;
   TOTAL_LOOPS = 1;
   Object.assign(state, {
@@ -1089,7 +1090,7 @@ async function sendChat() {
     controller: new AbortController()
   });
   $('metaTask').textContent = LIVE_SESSION.task;
-  $('metaSessionId').textContent = LIVE_SESSION.sessionId;
+  $('metaSessionId').textContent = LIVE_SESSION.sessionId || '待分配';
   $('chatInput').value = '';
   $('feed').innerHTML = '';
   $('timeline').innerHTML = '';
@@ -1161,6 +1162,10 @@ async function sendChat() {
       renderChat();
     } else if (type === 'done') {
       state.liveError = '';
+      if (msg.session_id) {
+        LIVE_SESSION.sessionId = msg.session_id;
+        $('metaSessionId').textContent = msg.session_id;
+      }
       if (msg.loops) {
         TOTAL_LOOPS = Math.max(TOTAL_LOOPS, msg.loops);
         state.doneLoops = msg.loops;
@@ -1183,7 +1188,7 @@ async function sendChat() {
     const res = await fetch(API_BASE + '/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text }),
+      body: JSON.stringify({ message: text, session_id: LIVE_SESSION.sessionId || undefined }),
       signal: state.controller.signal
     });
     if (!res.ok || !res.body) {
@@ -1222,17 +1227,40 @@ function initLive() {
   TOTAL_LOOPS = 1;
   Object.assign(state, {idx:0, playing:true, filterNode:null, selectedEvent:null, ioExpanded:{}});
   $('metaTask').textContent = LIVE_SESSION.task;
-  $('metaSessionId').textContent = LIVE_SESSION.sessionId;
+  $('metaSessionId').textContent = LIVE_SESSION.sessionId || '待分配';
   $('metaChannel').textContent = 'agent / deepseek + tools';
-  $('chatHint').textContent = 'SESSION // 工具调用';
+  $('chatHint').textContent = 'SESSION // 多轮对话';
   updateSend();
   render();
 }
+
+async function resetSession() {
+  if (state.busy || !LIVE_SESSION.sessionId) return;
+  const sid = LIVE_SESSION.sessionId;
+  try {
+    await fetch(API_BASE + '/api/session/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sid })
+    });
+  } catch (_) {
+    // 服务端可能已重启，本地仍清空会话引用
+  }
+  LIVE_SESSION.sessionId = null;
+  LIVE_SESSION.events = [];
+  Object.assign(state, {
+    liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '',
+    livePhase: null, turnDurationMs: 0, doneLoops: 0
+  });
+  initLive();
+}
+
 $('chatInput').addEventListener('input', updateSend);
 $('chatInput').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
 });
 $('sendBtn').addEventListener('click', sendChat);
+$('newSessionBtn').addEventListener('click', resetSession);
 $('chatBody').addEventListener('scroll', () => {
   const b = $('chatBody');
   state.stickChat = b.scrollHeight - b.scrollTop - b.clientHeight < 80;

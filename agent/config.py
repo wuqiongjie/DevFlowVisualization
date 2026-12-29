@@ -61,6 +61,7 @@ class Settings:
     max_sessions: int
     max_history_turns: int
     max_history_chars: int
+    session_trim_enabled: bool
 
     @property
     def endpoint(self) -> str:
@@ -90,4 +91,6 @@ def get_settings() -> Settings:
         max_sessions=max(1, _int("MAX_SESSIONS", 100)),
         max_history_turns=max(1, _int("MAX_HISTORY_TURNS", 10)),
         max_history_chars=max(1000, _int("MAX_HISTORY_CHARS", 48000)),
+        session_trim_enabled=os.environ.get("SESSION_TRIM_ENABLED", "disabled").strip().lower()
+        in ("1", "true", "yes", "enabled", "on"),
     )

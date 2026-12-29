@@ -124,7 +124,7 @@ S2 仅在 `mcp is not None and (mcp.init_reports or mcp.startup_errors)` 时推�
 
 循环结束后 `yield ("error", {"message": "已达到最多 5 轮工具调用上限，请简化问题后重试。"})`。
 
-> **源码事实提示**：由于循环上界为 `range(1, MAX_TOOL_ROUNDS + 2)`（1–6），第 6 圈必然不满足 `round_no <= 5`，从而落入 L5 并 `return`；因此 L6 的 `error` 分支在当前代码中实际不可达。第 6 圈若模型仍返回工具调用，会以空回答（或前导文本）结束。这与 `README.md` 中「达到上限仍未产出最终回答时返回明确错误提示」的表述存在偏差，后续修正应将上界改为 `range(1, MAX_TOOL_ROUNDS + 1)` 或显式处理第 5 圈后的溢出。
+> **历史偏差已修正**：原实现上界为 `range(1, MAX_TOOL_ROUNDS + 2)`（1–6），第 6 圈必然落入 L5 并 `return`，导致 L6 不可达。多轮接入时已将上界改为 `range(1, MAX_TOOL_ROUNDS + 1)`（1–5）：第 5 圈仍返回工具调用时进入 L6 报错并回滚事务，避免半闭环历史被提交。
 
 ## 5. 事件与 Span 时序
 

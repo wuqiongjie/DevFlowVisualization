@@ -12,7 +12,8 @@ from agent.session import SessionStore
 
 
 def _settings(**overrides) -> object:
-    return replace(get_settings(), **overrides)
+    # 本文件聚焦裁剪算法本身，默认开启裁剪；集成测试另行验证开关行为
+    return replace(get_settings(), session_trim_enabled=True, **overrides)
 
 
 def _turn_messages(ask: str, answer: str, *, tool_text: str = "晴", call_id: str = "call_1") -> list[dict]:
@@ -31,6 +32,22 @@ def _turn_messages(ask: str, answer: str, *, tool_text: str = "晴", call_id: st
         {"role": "tool", "tool_call_id": call_id, "content": json.dumps(result, ensure_ascii=False)},
         {"role": "assistant", "content": answer},
     ]
+
+
+def _assert_turn_ranges(tc, store, sid: str, expected_pairs: list[tuple[str, str]]) -> None:
+    """校验每条 TurnRecord 的 [start, end) 与 messages 完全对齐且轮号单调递增。"""
+    sess = store.get(sid)
+    turns = sess.turns
+    tc.assertEqual(len(turns), len(expected_pairs))
+    tc.assertEqual(turns[0].start, 0)
+    for prev, cur in zip(turns, turns[1:]):
+        tc.assertEqual(cur.start, prev.end)
+        tc.assertEqual(cur.turn, prev.turn + 1)
+    tc.assertEqual(turns[-1].end, len(sess.messages))
+    for record, (ask, ans) in zip(turns, expected_pairs):
+        chunk = sess.messages[record.start : record.end]
+        tc.assertEqual(chunk[0], {"role": "user", "content": ask})
+        tc.assertEqual(chunk[-1], {"role": "assistant", "content": ans})
 
 
 class SessionStoreTests(unittest.IsolatedAsyncioTestCase):
@@ -126,6 +143,57 @@ class SessionStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(len(tool_msg["content"]), 1200)
         self.assertIn("截断", parsed["result"])
         store.rollback(p2.session.id)
+
+    async def test_commit_rebases_turn_ranges_after_turn_trim(self):
+        store = SessionStore()
+        s = _settings(max_history_turns=2, max_history_chars=48000)
+        p = await store.prepare(None, "Q1", s)
+        sid = p.session.id
+        pairs = []
+        for i in range(1, 8):
+            prepared = p if i == 1 else await store.prepare(sid, f"Q{i}", s)
+            ask, ans = f"Q{i}", f"A{i}"
+            msgs = list(prepared.history) + [
+                {"role": "user", "content": ask},
+                {"role": "assistant", "content": ans},
+            ]
+            await store.commit(
+                sid, msgs, user=ask, answer=ans,
+                trim_start=prepared.trim_start, kept_turns=prepared.kept_turns,
+            )
+            pairs.append((ask, ans))
+            # 裁剪保留最近 MAX_HISTORY_TURNS 轮历史 + 当前轮
+            expected = pairs[-(s.max_history_turns + 1) :]
+            _assert_turn_ranges(self, store, sid, expected)
+
+        next_p = await store.prepare(sid, "Q8", s)
+        self.assertEqual([m["content"] for m in next_p.history], ["Q6", "A6", "Q7", "A7"])
+        self.assertEqual(next_p.turn, 8)
+        store.rollback(sid)
+
+    async def test_commit_rebases_turn_ranges_after_char_trim(self):
+        store = SessionStore()
+        s = _settings(max_history_turns=10, max_history_chars=600)
+        p = await store.prepare(None, "Q1", s)
+        sid = p.session.id
+        pairs = []
+        for i in range(1, 6):
+            prepared = p if i == 1 else await store.prepare(sid, f"Q{i}", s)
+            ask, ans = f"Q{i}", f"A{i}" + "长" * 300
+            msgs = list(prepared.history) + [
+                {"role": "user", "content": ask},
+                {"role": "assistant", "content": ans},
+            ]
+            await store.commit(
+                sid, msgs, user=ask, answer=ans,
+                trim_start=prepared.trim_start, kept_turns=prepared.kept_turns,
+            )
+            pairs.append((ask, ans))
+            sess = store.get(sid)
+            self.assertLessEqual(len(sess.turns), len(pairs))
+            _assert_turn_ranges(self, store, sid, pairs[-len(sess.turns) :])
+        self.assertEqual(store.get(sid).turns[-1].user, "Q5")
+        store.rollback(sid)
 
     async def test_concurrent_same_session_serialized(self):
         store = SessionStore()

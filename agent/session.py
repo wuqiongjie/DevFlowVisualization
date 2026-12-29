@@ -10,7 +10,7 @@ import json
 import secrets
 import time
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, AsyncIterator
 
 from .config import Settings
@@ -43,14 +43,32 @@ class Session:
 
 
 @dataclass
+class TrimResult:
+    """_trim_history() 的结果：裁剪后历史与保留轮在原数组中的定位信息。"""
+
+    history: list[dict[str, Any]] = field(default_factory=list)
+    evicted_turns: int = 0
+    truncated_tools: int = 0
+    start: int = 0
+    kept_turns: list[TurnRecord] = field(default_factory=list)
+
+
+@dataclass
 class Prepared:
-    """prepare() 的返回值：本轮可用的只读历史快照与事务元信息。"""
+    """prepare() 的返回值：本轮可用的只读历史快照与裁剪预览元信息。"""
 
     session: Session
     history: list[dict[str, Any]]
     turn: int
     evicted_turns: int = 0
     truncated_tools: int = 0
+    trim_enabled: bool = False
+    history_chars: int = 0
+    preview_evicted_turns: int = 0
+    preview_truncated_tools: int = 0
+    preview_chars: int = 0
+    trim_start: int = 0
+    kept_turns: list[TurnRecord] = field(default_factory=list)
 
 
 def _msg_chars(msg: dict[str, Any]) -> int:
@@ -173,10 +191,10 @@ def _trim_history(
     messages: list[dict[str, Any]],
     turns: list[TurnRecord],
     settings: Settings,
-) -> tuple[list[dict[str, Any]], int, int]:
-    """按整轮从旧到新裁剪历史，返回 (history, evicted_turns, truncated_tools)。"""
+) -> TrimResult:
+    """按整轮从旧到新裁剪历史，并保留裁剪起点与保留轮记录供 commit 重算区间。"""
     if not turns or not messages:
-        return [], 0, 0
+        return TrimResult()
 
     kept = list(turns)
     evicted = 0
@@ -204,7 +222,13 @@ def _trim_history(
                 truncated += 1
     if sum(_msg_chars(m) for m in history) > max_chars:
         truncated += _shrink_long_texts(history, max_chars)
-    return history, evicted, truncated
+    return TrimResult(
+        history=history,
+        evicted_turns=evicted,
+        truncated_tools=truncated,
+        start=kept[0].start,
+        kept_turns=kept,
+    )
 
 
 class SessionStore:
@@ -293,13 +317,32 @@ class SessionStore:
             session = Session(id=sid, created_at=now, updated_at=now)
             self._sessions[sid] = session
         await self._lock_for(sid).acquire()
-        history, evicted, truncated = _trim_history(session.messages, session.turns, settings)
+        # 始终计算裁剪预览：裁剪关闭时保留全量历史，并报告「若启用裁剪」的变化
+        trimmed = _trim_history(session.messages, session.turns, settings)
+        if settings.session_trim_enabled:
+            history = trimmed.history
+            evicted, truncated = trimmed.evicted_turns, trimmed.truncated_tools
+            trim_start, kept_turns = trimmed.start, trimmed.kept_turns
+            preview_chars = sum(_msg_chars(m) for m in history)
+        else:
+            history = copy.deepcopy(session.messages)
+            evicted, truncated = 0, 0
+            trim_start, kept_turns = 0, list(session.turns)
+            preview_chars = sum(_msg_chars(m) for m in trimmed.history)
+        turn_no = session.turns[-1].turn + 1 if session.turns else 1
         return Prepared(
             session=session,
             history=history,
-            turn=len(session.turns) + 1,
+            turn=turn_no,
             evicted_turns=evicted,
             truncated_tools=truncated,
+            trim_enabled=settings.session_trim_enabled,
+            history_chars=sum(_msg_chars(m) for m in history),
+            preview_evicted_turns=trimmed.evicted_turns,
+            preview_truncated_tools=trimmed.truncated_tools,
+            preview_chars=preview_chars,
+            trim_start=trim_start,
+            kept_turns=kept_turns,
         )
 
     async def commit(
@@ -313,18 +356,31 @@ class SessionStore:
         cost_cny: float = 0.0,
         loops: int = 1,
         tools: list[str] | None = None,
+        trim_start: int | None = None,
+        kept_turns: list[TurnRecord] | None = None,
     ) -> None:
-        """原子覆盖本轮消息序列并登记轮次汇总，随后释放会话锁。"""
+        """原子覆盖本轮消息序列并登记轮次汇总，随后释放会话锁。
+
+        传入 prepare() 得到的 trim_start / kept_turns 时，先丢弃已淘汰轮并按裁剪起点
+        平移保留轮区间，确保 TurnRecord 的 [start, end) 与覆盖后的 messages 下标一致。
+        """
         try:
             session = self._sessions.get(session_id)
             if session is None:
                 return
+            if kept_turns is not None:
+                offset = max(0, trim_start or 0)
+                session.turns = [
+                    replace(t, start=max(0, t.start - offset), end=max(0, t.end - offset))
+                    for t in kept_turns
+                ]
             start = session.turns[-1].end if session.turns else 0
+            turn_no = session.turns[-1].turn + 1 if session.turns else 1
             copied = copy.deepcopy(list(messages))
             session.messages = copied
             session.turns.append(
                 TurnRecord(
-                    turn=len(session.turns) + 1,
+                    turn=turn_no,
                     user=user,
                     answer=answer,
                     usage=dict(usage or {}),

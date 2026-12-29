@@ -1,4 +1,4 @@
-"""单次对话 + 工具调用执行循环：统一产出 Span/Event 轨迹与回答增量。"""
+"""多轮对话 + 工具调用执行循环：统一产出 Span/Event 轨迹与回答增量。"""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ from .mcp_client import MCPManager
 from .tools import TOOL_LABELS, TOOL_NODES, TOOL_SCHEMAS, call_tool
 from .trace import build_llm_span, clip, estimate_cost, make_event, truncate
 
-MAX_TOOL_ROUNDS = 5
+MAX_TOOL_ROUNDS = 10
 
 
 def _visible_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -49,15 +49,25 @@ def _llm_payload(
 
 
 async def run_agent(
-    message: str, mcp: MCPManager | None = None
+    message: str,
+    mcp: MCPManager | None = None,
+    *,
+    history: list[dict[str, Any]] | None = None,
+    turn: int = 1,
+    context_meta: dict[str, Any] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    """逐条 yield (sse_type, data)，SSE、非流式接口与 CLI 共用同一套轨迹。"""
+    """逐条 yield (sse_type, data)，SSE、非流式接口与 CLI 共用同一套轨迹。
+
+    history 为只读历史快照；本轮消息在内部工作副本中演化，成功后通过 commit 事件交回调用方持久化。
+    """
     started = time.perf_counter()
     s = get_settings()
     client = DeepSeekClient(s)
     mcp_tools = mcp.schemas if mcp else []
     all_schemas = [*TOOL_SCHEMAS, *mcp_tools]
-    messages: list[dict[str, Any]] = [{"role": "user", "content": message}]
+    base_history = list(history or [])
+    messages: list[dict[str, Any]] = [*base_history, {"role": "user", "content": message}]
+    meta = context_meta or {}
     seq = 0
     last_off = -1.0
 
@@ -72,6 +82,10 @@ async def run_agent(
         nonlocal seq
         seq += 1
         return seq
+
+    def emit_phase(phase: str, **data: Any) -> tuple[str, dict[str, Any]]:
+        """统一注入对话轮次 turn；round 仍表示工具推理圈。"""
+        return ("phase", {"phase": phase, "turn": turn, **data})
 
     def llm_event(
         seq_no: int,
@@ -134,23 +148,40 @@ async def run_agent(
     yield ("span", {"seq": next_seq(), "event": make_event(
         seq, node="user", kind="user",
         title=f"用户提问 · {truncate(message)}",
-        desc="输入一条自然语言任务，启动单次对话（支持天气与 MCP 工具调用）。",
+        desc=f"输入一条自然语言任务，启动第 {turn} 轮对话（支持历史上下文与天气 / MCP 工具调用）。",
         off=off0, dur=elapsed() - off0,
         payload={"input": clip(message), "output": f"已入队 1 条 user 消息（{len(message)} 字符）。"},
     )})
 
     # 02 上下文与工具清单
     off1 = elapsed()
+    history_turns = int(meta.get("history_turns") or 0)
+    history_chars = int(meta.get("history_chars") or 0)
+    trim_enabled = bool(meta.get("trim_enabled"))
+    evicted_turns = int(meta.get("evicted_turns") or 0)
+    truncated_tools = int(meta.get("truncated_tools") or 0)
+    preview_evicted = int(meta.get("preview_evicted_turns") or 0)
+    preview_truncated = int(meta.get("preview_truncated_tools") or 0)
+    preview_chars = int(meta.get("preview_chars") or 0)
+    if trim_enabled:
+        trim_note = f"裁剪已启用：淘汰 {evicted_turns} 轮、截断 {truncated_tools} 条工具消息，保留 {history_chars} 字符。"
+    else:
+        trim_note = (
+            f"裁剪未启用（SESSION_TRIM_ENABLED=disabled），保留全部 {history_chars} 字符；"
+            f"裁剪预览：若启用将淘汰 {preview_evicted} 轮、截断 {preview_truncated} 条工具消息，"
+            f"保留 {preview_chars} 字符。"
+        )
     yield ("span", {"seq": next_seq(), "event": make_event(
         seq, node="context", kind="context",
-        title=f"组装上下文 · 1 条 user 消息 + {len(all_schemas)} 个工具",
-        desc=f"仅携带当前消息与工具声明（get_weather + {len(mcp_tools)} 个 MCP 工具），请求间不保留会话状态。",
-        off=off1, dur=elapsed() - off1, ctx="1 条消息",
+        title=f"组装上下文 · {len(base_history)} 条历史 + 1 条 user 消息 + {len(all_schemas)} 个工具",
+        desc=f"第 {turn} 轮对话：携带 {history_turns} 轮历史与工具声明（get_weather + {len(mcp_tools)} 个 MCP 工具），会话状态由 SessionStore 维护。",
+        off=off1, dur=elapsed() - off1, ctx=f"{len(messages)} 条消息",
         payload={
             "input": {"messages": _visible_messages(messages), "tools": all_schemas},
             "output": (
-                f"上下文就绪：1 条 user 消息，已注册 get_weather 及 "
-                f"{len(mcp_tools)} 个 MCP 工具（{', '.join(mcp.tool_names) if mcp else ''}）；无历史、无记忆。"
+                f"上下文就绪：{history_turns} 轮历史（{len(base_history)} 条消息）+ 当前 user，"
+                f"共 {len(messages)} 条消息；已注册 get_weather 及 "
+                f"{len(mcp_tools)} 个 MCP 工具（{', '.join(mcp.tool_names) if mcp else ''}）。{trim_note}"
             ),
         },
     )})
@@ -185,14 +216,14 @@ async def run_agent(
     tool_names: list[str] = []
     last_round = 1
 
-    for round_no in range(1, MAX_TOOL_ROUNDS + 2):
+    for round_no in range(1, MAX_TOOL_ROUNDS + 1):
         last_round = round_no
         seq_llm = next_seq()
         off_llm = elapsed()
         yield ("span", {"seq": seq_llm, "event": llm_event(
             seq_llm, round_no, off_llm, 1, active=True,
         )})
-        yield ("phase", {"phase": "thinking", "round": round_no})
+        yield emit_phase("thinking", round=round_no)
 
         parts: list[str] = []
         think_parts: list[str] = []
@@ -206,17 +237,17 @@ async def run_agent(
                 if item["type"] == "delta":
                     if not sent_delta_phase:
                         sent_delta_phase = True
-                        yield ("phase", {"phase": "generating", "round": round_no})
+                        yield emit_phase("generating", round=round_no)
                     parts.append(item["content"])
                     yield ("delta", {"content": item["content"]})
                 elif item["type"] == "reasoning":
                     if not sent_reasoning_phase:
                         sent_reasoning_phase = True
-                        yield ("phase", {"phase": "reasoning", "round": round_no})
+                        yield emit_phase("reasoning", round=round_no)
                     think_parts.append(item["content"])
                     yield ("reasoning", {"content": item["content"]})
                 elif item["type"] == "tool_planning":
-                    yield ("phase", {"phase": "tool_planning", "round": round_no})
+                    yield emit_phase("tool_planning", round=round_no)
                 elif item["type"] == "tool_calls":
                     calls = item["calls"]
                     round_usage = item.get("usage") or {}
@@ -326,7 +357,7 @@ async def run_agent(
                     off=off_tool, dur=1, tool=label, channel=channel, active=True,
                     payload={"input": input_payload, "output": "工具执行中，等待返回结果…"},
                 )})
-                yield ("phase", phase_data)
+                yield ("phase", {"turn": turn, **phase_data})
 
                 if mcp_route is not None and mcp is not None:
                     server_key, mcp_tool = mcp_route
@@ -381,20 +412,27 @@ async def run_agent(
             seq_llm, round_no, off_llm, elapsed() - off_llm,
             usage=usage, cost=cost, reasoning="".join(think_parts), answer=answer,
         )})
+        # LLM Span 的 INPUT 已按请求时的 messages 生成，随后补写最终回答以闭合历史
+        messages.append({"role": "assistant", "content": answer})
         off_ans = elapsed()
         yield ("span", {"seq": next_seq(), "event": make_event(
             seq, node="answer", kind="answer", loop=round_no,
             title=f"回答 · 已输出 {len(answer)} 字符",
-            desc="单次对话结束，本次请求未保留会话状态。",
+            desc=f"第 {turn} 轮对话结束，会话已保存 {turn} 轮历史（共 {len(messages)} 条消息）。",
             off=off_ans, dur=elapsed() - off_ans,
             payload={
                 "input": f"大模型返回文本（{len(answer)} 字符）",
                 "output": clip(answer) or "（空回答）",
             },
         )})
+        yield ("commit", {
+            "messages": messages,
+            "answer": answer, "usage": usage, "cost_cny": round(cost, 6),
+            "loops": round_no, "tools": tool_names,
+        })
         yield ("done", {
             "answer": answer, "usage": usage, "cost_cny": round(cost, 6),
-            "model": model, "loops": round_no, "tools": tool_names,
+            "model": model, "loops": round_no, "tools": tool_names, "turn": turn,
         })
         return
 
