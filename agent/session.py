@@ -1,0 +1,371 @@
+"""多轮对话会话存储：内存会话 + 按轮裁剪 + 事务与并发控制。
+
+会话状态仅由本模块持有；run_agent 只接收只读 history 快照，不感知 SessionStore。
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import secrets
+import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator
+
+from .config import Settings
+
+
+@dataclass
+class TurnRecord:
+    """一轮对话的汇总与消息区间 [start, end)，用于按整轮裁剪。"""
+
+    turn: int
+    user: str
+    answer: str
+    usage: dict[str, Any] = field(default_factory=dict)
+    cost_cny: float = 0.0
+    loops: int = 1
+    tools: list[str] = field(default_factory=list)
+    created_at: float = field(default_factory=time.time)
+    start: int = 0
+    end: int = 0
+
+
+@dataclass
+class Session:
+    id: str
+    messages: list[dict[str, Any]] = field(default_factory=list)
+    turns: list[TurnRecord] = field(default_factory=list)
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
+    version: int = 0
+
+
+@dataclass
+class Prepared:
+    """prepare() 的返回值：本轮可用的只读历史快照与事务元信息。"""
+
+    session: Session
+    history: list[dict[str, Any]]
+    turn: int
+    evicted_turns: int = 0
+    truncated_tools: int = 0
+
+
+def _msg_chars(msg: dict[str, Any]) -> int:
+    """统计单条消息参与预算计算的字符数（content 与工具调用参数）。"""
+    total = 0
+    content = msg.get("content")
+    if isinstance(content, str):
+        total += len(content)
+    elif isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                total += len(part["text"])
+    for call in msg.get("tool_calls") or []:
+        if isinstance(call, dict):
+            fn = call.get("function") or {}
+            if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
+                total += len(fn["arguments"])
+    return total
+
+
+def _clip_text(text: str, limit: int) -> str:
+    """按 limit 截断并保留标注，输出总长度不超过 limit。"""
+    limit = max(20, limit)
+    if len(text) <= limit:
+        return text
+    suffix = f"\n… [已截断，原始共 {len(text)} 字符]"
+    keep = limit - len(suffix)
+    if keep < 20:
+        suffix = "…[截断]"
+        keep = limit - len(suffix)
+    return text[: max(1, keep)] + suffix
+
+
+def _longest_string_path(obj: Any, path: tuple[Any, ...] = ()) -> tuple[int, tuple[Any, ...]] | None:
+    """定位 JSON 结构中最长的字符串字段路径，保留结构而非破坏 JSON。"""
+    best: tuple[int, tuple[Any, ...]] | None = None
+    if isinstance(obj, str):
+        return len(obj), path
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            found = _longest_string_path(value, path + (key,))
+            if found and (best is None or found[0] > best[0]):
+                best = found
+    elif isinstance(obj, list):
+        for idx, value in enumerate(obj):
+            found = _longest_string_path(value, path + (idx,))
+            if found and (best is None or found[0] > best[0]):
+                best = found
+    return best
+
+
+def _get_by_path(obj: Any, path: tuple[Any, ...]) -> Any:
+    for key in path:
+        obj = obj[key]
+    return obj
+
+
+def _set_by_path(obj: Any, path: tuple[Any, ...], value: str) -> None:
+    for key in path[:-1]:
+        obj = obj[key]
+    obj[path[-1]] = value
+
+
+def _shrink_tool_message(msg: dict[str, Any], limit: int) -> bool:
+    """单轮自身超限时压缩 tool 消息内容，尽量保持 JSON 结构与 tool_call_id 完整。"""
+    content = msg.get("content")
+    if not isinstance(content, str) or len(content) <= limit:
+        return False
+    try:
+        obj = json.loads(content)
+    except ValueError:
+        msg["content"] = _clip_text(content, limit)
+        return True
+
+    changed = False
+    for _ in range(32):
+        serialized = json.dumps(obj, ensure_ascii=False)
+        if len(serialized) <= limit:
+            break
+        found = _longest_string_path(obj)
+        if not found or found[0] < 40:
+            break
+        length, path = found
+        overflow = len(serialized) - limit
+        keep = max(40, min(length - 1, length - overflow))
+        _set_by_path(obj, path, _clip_text(_get_by_path(obj, path), keep))
+        changed = True
+
+    serialized = json.dumps(obj, ensure_ascii=False)
+    if len(serialized) > limit:
+        serialized = _clip_text(serialized, limit)
+    if serialized != content:
+        msg["content"] = serialized
+        return True
+    return changed
+
+
+def _shrink_long_texts(history: list[dict[str, Any]], max_chars: int) -> int:
+    """字段级截断后仍超预算时，按 tool → assistant → user 顺序压缩长文本。"""
+    truncated_tools = 0
+    for role in ("tool", "assistant", "user"):
+        for msg in history:
+            total = sum(_msg_chars(m) for m in history)
+            if total <= max_chars:
+                return truncated_tools
+            if msg.get("role") != role:
+                continue
+            content = msg.get("content")
+            if isinstance(content, str) and len(content) > 200:
+                keep = max(100, len(content) - (total - max_chars))
+                clipped = _clip_text(content, keep)
+                if clipped != content:
+                    msg["content"] = clipped
+                    if role == "tool":
+                        truncated_tools += 1
+    return truncated_tools
+
+
+def _trim_history(
+    messages: list[dict[str, Any]],
+    turns: list[TurnRecord],
+    settings: Settings,
+) -> tuple[list[dict[str, Any]], int, int]:
+    """按整轮从旧到新裁剪历史，返回 (history, evicted_turns, truncated_tools)。"""
+    if not turns or not messages:
+        return [], 0, 0
+
+    kept = list(turns)
+    evicted = 0
+    while len(kept) > max(1, settings.max_history_turns):
+        kept.pop(0)
+        evicted += 1
+
+    max_chars = max(200, settings.max_history_chars)
+    # 至少保留最新一轮；单轮自身超限时由下面的 tool 内容截断处理，不丢弃整轮
+    while len(kept) > 1:
+        total = sum(_msg_chars(m) for m in messages[kept[0].start : kept[-1].end])
+        if total <= max_chars:
+            break
+        kept.pop(0)
+        evicted += 1
+
+    history = copy.deepcopy(messages[kept[0].start : kept[-1].end])
+    tool_msgs = [m for m in history if m.get("role") == "tool"]
+    truncated = 0
+    if tool_msgs and sum(_msg_chars(m) for m in history) > max_chars:
+        other_chars = sum(_msg_chars(m) for m in history if m.get("role") != "tool")
+        budget = max(200, (max_chars - other_chars) // len(tool_msgs))
+        for msg in tool_msgs:
+            if _shrink_tool_message(msg, budget):
+                truncated += 1
+    if sum(_msg_chars(m) for m in history) > max_chars:
+        truncated += _shrink_long_texts(history, max_chars)
+    return history, evicted, truncated
+
+
+class SessionStore:
+    """会话状态所有者：ID 分配、事务、按轮裁剪、并发锁与空闲回收。"""
+
+    def __init__(self) -> None:
+        self._sessions: dict[str, Session] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def _new_id(self) -> str:
+        while True:
+            sid = secrets.token_urlsafe(9)
+            if sid not in self._sessions:
+                return sid
+
+    def _lock_for(self, sid: str) -> asyncio.Lock:
+        return self._locks.setdefault(sid, asyncio.Lock())
+
+    def _is_locked(self, sid: str) -> bool:
+        lock = self._locks.get(sid)
+        return bool(lock and lock.locked())
+
+    def _release(self, sid: str) -> None:
+        lock = self._locks.get(sid)
+        if lock and lock.locked():
+            lock.release()
+
+    def get(self, sid: str) -> Session | None:
+        """返回会话对象引用（只读查询用，勿在外部直接修改）。"""
+        return self._sessions.get(sid)
+
+    @property
+    def active_count(self) -> int:
+        return len(self._sessions)
+
+    def stats(self, settings: Settings | None = None) -> dict[str, Any]:
+        return {
+            "active": len(self._sessions),
+            "max": settings.max_sessions if settings else 0,
+            "ttl_minutes": settings.session_ttl_minutes if settings else 0,
+        }
+
+    def sweep(self, settings: Settings) -> int:
+        """惰性清理：空闲超时与 LRU 上限；跳过正在事务中的会话。"""
+        now = time.time()
+        ttl = max(1, settings.session_ttl_minutes) * 60
+        removed = 0
+        for sid, sess in list(self._sessions.items()):
+            if self._is_locked(sid):
+                continue
+            if now - sess.updated_at > ttl:
+                self._sessions.pop(sid, None)
+                removed += 1
+
+        max_sessions = max(1, settings.max_sessions)
+        while len(self._sessions) > max_sessions:
+            idle = [(s.updated_at, sid) for sid, s in self._sessions.items() if not self._is_locked(sid)]
+            if not idle:
+                break
+            _, sid = min(idle)
+            self._sessions.pop(sid, None)
+            removed += 1
+
+        # 清理无会话且未被持有的孤儿锁，避免 reset/淘汰后锁对象残留
+        for sid in list(self._locks):
+            if sid not in self._sessions and not self._is_locked(sid):
+                self._locks.pop(sid, None)
+        return removed
+
+    def clear(self) -> None:
+        self._sessions.clear()
+        self._locks.clear()
+
+    async def prepare(
+        self,
+        session_id: str | None,
+        message: str,
+        settings: Settings,
+    ) -> Prepared:
+        """获取会话锁并返回只读历史快照；本轮 user 不写入会话，待 commit 提交。"""
+        self.sweep(settings)
+        sid = session_id if session_id and session_id in self._sessions else self._new_id()
+        session = self._sessions.get(sid)
+        if session is None:
+            now = time.time()
+            session = Session(id=sid, created_at=now, updated_at=now)
+            self._sessions[sid] = session
+        await self._lock_for(sid).acquire()
+        history, evicted, truncated = _trim_history(session.messages, session.turns, settings)
+        return Prepared(
+            session=session,
+            history=history,
+            turn=len(session.turns) + 1,
+            evicted_turns=evicted,
+            truncated_tools=truncated,
+        )
+
+    async def commit(
+        self,
+        session_id: str,
+        messages: list[dict[str, Any]],
+        *,
+        user: str,
+        answer: str,
+        usage: dict[str, Any] | None = None,
+        cost_cny: float = 0.0,
+        loops: int = 1,
+        tools: list[str] | None = None,
+    ) -> None:
+        """原子覆盖本轮消息序列并登记轮次汇总，随后释放会话锁。"""
+        try:
+            session = self._sessions.get(session_id)
+            if session is None:
+                return
+            start = session.turns[-1].end if session.turns else 0
+            copied = copy.deepcopy(list(messages))
+            session.messages = copied
+            session.turns.append(
+                TurnRecord(
+                    turn=len(session.turns) + 1,
+                    user=user,
+                    answer=answer,
+                    usage=dict(usage or {}),
+                    cost_cny=float(cost_cny or 0),
+                    loops=int(loops or 1),
+                    tools=list(tools or []),
+                    created_at=time.time(),
+                    start=start,
+                    end=len(copied),
+                )
+            )
+            session.updated_at = time.time()
+            session.version += 1
+        finally:
+            self._release(session_id)
+
+    def rollback(self, session_id: str) -> None:
+        """丢弃本轮变更并释放会话锁；此前历史保持不变。"""
+        self._release(session_id)
+
+    async def reset(self, session_id: str | None) -> None:
+        """删除会话；若会话正在执行则等待其释放锁后再删除，保持幂等。"""
+        if not session_id:
+            return
+        lock = self._lock_for(session_id)
+        async with lock:
+            self._sessions.pop(session_id, None)
+
+    @asynccontextmanager
+    async def transaction(
+        self,
+        session_id: str | None,
+        message: str,
+        settings: Settings,
+    ) -> AsyncIterator[Prepared]:
+        """事务上下文：正常退出时若未调用 commit 则自动回滚，异常时必定回滚。"""
+        prepared = await self.prepare(session_id, message, settings)
+        try:
+            yield prepared
+        except BaseException:
+            self.rollback(prepared.session.id)
+            raise
+        if self._is_locked(prepared.session.id):
+            self.rollback(prepared.session.id)

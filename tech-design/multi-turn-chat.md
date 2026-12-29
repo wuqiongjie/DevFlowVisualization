@@ -136,7 +136,7 @@ class Session:
 1. 以 `TurnRecord` 为单位，从最旧一轮开始计算丢弃量：
    - 保留轮数不超过 `MAX_HISTORY_TURNS`；
    - 保留消息的 `content` 累计字符数不超过 `MAX_HISTORY_CHARS`；
-   - 至少保留 1 轮（当前轮 user 永不裁剪；若当前轮之前一轮都放不下，则历史为空，退化为单次对话）。
+   - 至少保留最新 1 轮历史，当前轮 user 永不裁剪；若预算连最新 1 轮都放不下，则保留该轮并按第 3 条压缩其内部长文本，而非丢弃整轮。
 2. 定位最早保留轮的起始消息下标：按 `TurnRecord` 记录每轮在 `messages` 中的 `[start, end)` 区间，直接切片 `messages[start:]`，保证切片落在轮边界上。
 3. 若**单轮自身**超出 `MAX_HISTORY_CHARS`（典型原因是 MCP 返回 12000 字符 × 多次工具调用），不丢弃该轮，而是对其 `role=tool` 的消息内容做字段级截断：保留 JSON 结构，仅缩短结果内容文本并附加 `...[truncated]` 标注，避免破坏 `tool_call_id` 与 JSON 可解析性。
 4. 返回 `evicted_turns`（被丢弃轮数）与 `truncated_tools`（被截断工具消息数），由 `runner.py` 写入 Context Span 的 OUTPUT，保证裁剪行为可观测。

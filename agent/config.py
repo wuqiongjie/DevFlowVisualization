@@ -56,6 +56,11 @@ class Settings:
     price_hit_peak: float
     price_miss_peak: float
     price_out_peak: float
+    # 多轮会话存储（内存会话，按轮裁剪以控制上下文长度与费用）
+    session_ttl_minutes: int
+    max_sessions: int
+    max_history_turns: int
+    max_history_chars: int
 
     @property
     def endpoint(self) -> str:
@@ -81,4 +86,8 @@ def get_settings() -> Settings:
         price_hit_peak=_float("DEEPSEEK_PRICE_HIT_PEAK", 0.04),
         price_miss_peak=_float("DEEPSEEK_PRICE_MISS_PEAK", 2.0),
         price_out_peak=_float("DEEPSEEK_PRICE_OUT_PEAK", 8.0),
+        session_ttl_minutes=max(1, _int("SESSION_TTL_MINUTES", 30)),
+        max_sessions=max(1, _int("MAX_SESSIONS", 100)),
+        max_history_turns=max(1, _int("MAX_HISTORY_TURNS", 10)),
+        max_history_chars=max(1000, _int("MAX_HISTORY_CHARS", 48000)),
     )
