@@ -258,6 +258,10 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   padding: 1px 5px; border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent);
   font: 700 var(--fs-tag)/1.6 var(--font-mono); letter-spacing: .06em; white-space: nowrap;
 }
+.ac-tone {
+  padding: 1px 5px; border: 1px solid var(--steel); color: var(--steel);
+  font: 700 var(--fs-tag)/1.6 var(--font-mono); letter-spacing: .06em; white-space: nowrap;
+}
 .msg-role .ac-turn { padding: 0 4px; }
 .ac-title { font-size: 12px; font-weight: 700; color: var(--text); letter-spacing: .03em; white-space: nowrap; }
 .ac-time { margin-left: auto; font: 10px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -335,6 +339,17 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   font-size: 10px; color: var(--text-3); font-family: var(--font-mono); line-height: 1.6;
 }
 .chat-input { flex: 0 0 auto; padding: 10px 12px; border-top: 1px solid var(--border-strong); background: var(--surface-2); }
+.tone-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.tone-label { flex: 0 0 auto; font: 9px var(--font-mono); letter-spacing: .12em; color: var(--text-3); }
+.tone-select {
+  flex: 0 0 auto; min-width: 104px; padding: 4px 8px; color-scheme: dark;
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  background: var(--canvas); color: var(--text); font: 11px var(--font-mono);
+  letter-spacing: .04em; outline: none; cursor: pointer;
+}
+.tone-select:hover:not(:disabled), .tone-select:focus-visible { border-color: var(--accent); }
+.tone-select:disabled { opacity: .4; cursor: not-allowed; }
+.tone-desc { font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-input-box {
   display: block; width: 100%; min-height: 46px; resize: none; outline: none;
   border: 1px solid var(--border-strong); border-radius: var(--r-sm);
@@ -516,9 +531,15 @@ button:disabled { opacity: .4; cursor: not-allowed; }
         <div class="chat-meta-row"><span>任务</span><span id="metaTask">天气 + MCP 工具调用（DeepSeek）</span></div>
         <div class="chat-meta-row"><span>会话 ID</span><span id="metaSessionId">live_tool_call</span></div>
         <div class="chat-meta-row"><span>通道</span><span id="metaChannel">agent / deepseek + tools</span></div>
+        <div class="chat-meta-row"><span>语气</span><span id="metaTone">标准作业</span></div>
       </div>
       <div class="chat-body" id="chatBody"></div>
       <div class="chat-input">
+        <div class="tone-bar">
+          <span class="tone-label">TONE // 角色语气</span>
+          <select id="toneSelect" class="tone-select" aria-label="角色语气预设" disabled><option value="default">标准作业</option></select>
+          <span class="tone-desc" id="toneDesc">不注入语气指令，保持默认回答</span>
+        </div>
         <textarea id="chatInput" class="chat-input-box" rows="2" placeholder="&gt; 输入消息，与 Agent 多轮对话…" aria-label="输入消息"></textarea>
         <div class="chat-input-bar"><span class="chat-placeholder" id="chatPlaceholder">输入内容后按 Enter 或点击发送</span><div class="chat-input-actions"><button id="newSessionBtn" type="button" title="清空当前会话上下文" disabled>新会话</button><button id="sendBtn" type="button" disabled>发送</button></div></div>
       </div>
@@ -575,10 +596,26 @@ const KIND_CODE = {
   'tool': ['TLS', 'k-tool'], 'answer': ['OUT', ''], 'subagent': ['SUB', 'k-sub']
 };
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8000';
+let TONE_CATALOG = [{ id: 'default', label: '标准作业', desc: '不注入语气指令，保持默认回答' }];
+function toneLabel(id) {
+  const hit = TONE_CATALOG.find(t => t.id === id);
+  return hit ? hit.label : '标准作业';
+}
+function toneDesc(id) {
+  const hit = TONE_CATALOG.find(t => t.id === id);
+  return hit ? hit.desc : '不注入语气指令，保持默认回答';
+}
 const LIVE_SESSION = {
   id: 'LIVE', label: 'LIVE · 工具调用', task: '多轮对话 + 天气 / MCP 工具调用（DeepSeek）',
-  sessionId: null, events: [], turns: [], eventsByTurn: []
+  sessionId: null, toneId: 'default', events: [], turns: [], eventsByTurn: []
 };
+function renderToneSelect() {
+  const sel = $('toneSelect');
+  sel.innerHTML = TONE_CATALOG.map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join('');
+  sel.value = LIVE_SESSION.toneId;
+  $('toneDesc').textContent = toneDesc(LIVE_SESSION.toneId);
+  $('metaTone').textContent = toneLabel(LIVE_SESSION.toneId);
+}
 
 let EVENTS = [];
 let MAX_OFF = 0;
@@ -821,6 +858,7 @@ function agentCardHtml(opts) {
       <div class="ac-head">
         <span class="ac-led ${st.led}"></span>
         <span class="ac-badge">${st.badge}</span>
+        <span class="ac-tone">TONE ${esc(opts.toneLabel || '标准作业')}</span>
         <span class="ac-title"${opts.isLive ? ' id="acTitle"' : ''}>${st.title}</span>
         <span class="ac-time"${opts.isLive ? ' id="acTime"' : ''}>${opts.timeStr}</span>
       </div>
@@ -865,7 +903,7 @@ function renderChat() {
       + (t.error ? `<div class="ac-pad"><div class="chat-error" style="margin-top:0">${esc(t.error)}</div></div>` : '')
       + (!t.answer && !t.error ? '<div class="ac-pad"><div class="md-p" style="color:var(--text-3)">（模型未返回文本内容）</div></div>' : '');
     html += agentCardHtml({
-      no: t.no, st, isLive: false,
+      no: t.no, st, isLive: false, toneLabel: toneLabel(t.toneId || LIVE_SESSION.toneId),
       thinkHtml: thinkBlock(t.reasoning, String(t.no), state.thinkOpen[t.no] === true),
       contentHtml: content,
       timeStr: fmtDur(Math.round(t.durationMs || 0)),
@@ -901,7 +939,7 @@ function renderChat() {
       else elapsedMs = visibleEvs.reduce((n, e) => n + (e.dur || 0), 0);
     }
     html += agentCardHtml({
-      no: state.turnNo, st, isLive: true,
+      no: state.turnNo, st, isLive: true, toneLabel: toneLabel(LIVE_SESSION.toneId),
       thinkHtml, contentHtml, timeStr: fmtDur(Math.round(elapsedMs)),
       stats: turnStats(visibleEvs, curLoop),
     });
@@ -945,6 +983,7 @@ function updateSend() {
   $('pauseBtn').disabled = state.busy;
   $('replayBtn').disabled = state.busy;
   $('newSessionBtn').disabled = state.busy || !LIVE_SESSION.sessionId;
+  $('toneSelect').disabled = state.busy;
   const ph = state.livePhase && state.livePhase.phase;
   $('chatPlaceholder').textContent = state.busy
     ? (ph === 'mcp_call' ? '正在执行 MCP 工具…' : ph === 'tool_call' ? '正在执行内置工具…' : ph === 'subagent_call' ? '正在委派子 Agent…' : ph === 'generating' ? '正在流式生成回答…' : '模型思考与决策中…')
@@ -1177,7 +1216,7 @@ async function sendChat() {
     playing: true, filterNode: null, selectedEvent: null, ioExpanded: {},
     busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '', agentReasoning: {},
     livePhase: { phase: 'preparing', round: 1 }, thinkExpanded: true, stickChat: true,
-    turnStartedAt: Date.now(), turnDurationMs: 0, doneLoops: 0,
+    turnStartedAt: Date.now(), turnDurationMs: 0, doneLoops: 0, doneToneId: '',
     controller: new AbortController()
   });
   $('metaTask').textContent = LIVE_SESSION.task;
@@ -1282,6 +1321,11 @@ async function sendChat() {
         LIVE_SESSION.sessionId = msg.session_id;
         $('metaSessionId').textContent = msg.session_id;
       }
+      if (msg.tone_id) {
+        LIVE_SESSION.toneId = msg.tone_id;
+        state.doneToneId = msg.tone_id;
+        renderToneSelect();
+      }
       if (msg.loops) {
         TOTAL_LOOPS = Math.max(TOTAL_LOOPS, msg.loops);
         state.doneLoops = msg.loops;
@@ -1304,7 +1348,11 @@ async function sendChat() {
     const res = await fetch(API_BASE + '/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, session_id: LIVE_SESSION.sessionId || undefined }),
+      body: JSON.stringify({
+        message: text,
+        session_id: LIVE_SESSION.sessionId || undefined,
+        tone_id: LIVE_SESSION.toneId
+      }),
       signal: state.controller.signal
     });
     if (!res.ok || !res.body) {
@@ -1338,6 +1386,7 @@ async function sendChat() {
         no: state.turnNo, ask: state.liveAsk, answer: state.liveAnswer,
         reasoning: state.liveReasoning, phase: state.livePhase,
         durationMs: state.turnDurationMs, loops: state.doneLoops,
+        toneId: state.doneToneId || LIVE_SESSION.toneId,
         error: state.liveError, events: turnEvents, ...sum
       });
       state.timeOffset = Math.max(state.timeOffset, ...turnEvents.filter(Boolean).map(e => e.off + e.dur), 0);
@@ -1368,12 +1417,13 @@ function initLive() {
     idx: 0, playing: true, filterNode: null, selectedEvent: null, ioExpanded: {}, thinkOpen: {},
     turnNo: 1, seqOffset: 0, currentStart: 0, timeOffset: 0, traceScope: 'all',
     liveAsk: '', liveAnswer: '', liveReasoning: '', liveError: '', agentReasoning: {},
-    livePhase: null, turnDurationMs: 0, doneLoops: 0
+    livePhase: null, turnDurationMs: 0, doneLoops: 0, doneToneId: ''
   });
   $('metaTask').textContent = LIVE_SESSION.task;
   $('metaSessionId').textContent = LIVE_SESSION.sessionId || '待分配';
   $('metaChannel').textContent = 'agent / deepseek + tools + subagents';
   $('chatHint').textContent = 'SESSION // 多轮对话';
+  renderToneSelect();
   updateScopeBtn();
   updateSend();
   render();
@@ -1397,6 +1447,19 @@ async function resetSession() {
   LIVE_SESSION.eventsByTurn = [];
   initLive();
 }
+
+let toneInitialized = false;
+$('toneSelect').addEventListener('change', async e => {
+  if (state.busy) { e.target.value = LIVE_SESSION.toneId; return; }
+  const next = e.target.value;
+  if (next === LIVE_SESSION.toneId) return;
+  toneInitialized = true;
+  LIVE_SESSION.toneId = next;
+  if (LIVE_SESSION.sessionId) await resetSession();
+  else initLive();
+  renderToneSelect();
+  $('chatPlaceholder').textContent = '已切换语气：' + toneLabel(next) + ' · 会话已重置';
+});
 
 $('scopeBtn').addEventListener('click', () => {
   state.traceScope = state.traceScope === 'all' ? 'turn' : 'all';
@@ -1424,6 +1487,9 @@ setInterval(() => {
 }, 200);
 initLive();
 fetch(API_BASE + '/api/health').then(r => r.json()).then(d => {
+  if (Array.isArray(d.tones) && d.tones.length) TONE_CATALOG = d.tones;
+  if (!toneInitialized && d.default_tone_id) LIVE_SESSION.toneId = d.default_tone_id;
+  renderToneSelect();
   if (!d.key_configured) $('chatPlaceholder').textContent = '未配置 DEEPSEEK_API_KEY · 请在 .env 中写入后重新发送';
 }).catch(() => {
   $('chatPlaceholder').textContent = 'Agent 服务未启动 · 运行 python -m uvicorn agent.server:app';

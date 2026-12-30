@@ -9,6 +9,7 @@ from typing import Any, AsyncIterator
 from .config import Settings, get_settings
 from .deepseek import DeepSeekClient, DeepSeekError
 from .mcp_client import MCPManager
+from .presets import resolve_tone, resolved_tone_id
 from .subagent import DELEGATE_SCHEMA, DELEGATE_TOOL_NAME, SUBAGENTS, _run_subagent
 from .tools import TOOL_LABELS, TOOL_NODES, TOOL_SCHEMAS, call_tool
 from .trace import build_llm_span, clip, estimate_cost, make_event, truncate
@@ -225,6 +226,10 @@ async def _execute_loop(
         preview_evicted = int(info.get("preview_evicted_turns") or 0)
         preview_truncated = int(info.get("preview_truncated_tools") or 0)
         preview_chars = int(info.get("preview_chars") or 0)
+        tone_label = str(info.get("tone_label") or "")
+        tone_key = str(info.get("tone_id") or "")
+        tone_prefix = "1 条 system 语气 + " if info.get("tone_injected") else ""
+        tone_note = f"当前语气预设：{tone_label}（{tone_key}）。" if tone_label else ""
         if trim_enabled:
             trim_note = f"裁剪已启用：淘汰 {evicted_turns} 轮、截断 {truncated_tools} 条工具消息，保留 {history_chars} 字符。"
         else:
@@ -236,10 +241,10 @@ async def _execute_loop(
         mcp = ctx.mcp
         yield ("span", {"seq": ctx.next_seq(), "event": make_event(
             ctx.seq, node="context", kind="context",
-            title=f"组装上下文 · {history_len} 条历史 + 1 条 user 消息 + {len(schemas)} 个工具",
+            title=f"组装上下文 · {tone_prefix}{history_len} 条历史 + 1 条 user 消息 + {len(schemas)} 个工具",
             desc=(
                 f"第 {ctx.turn} 轮对话：携带 {history_turns} 轮历史与工具声明"
-                f"（get_weather + {mcp_tools_len} 个 MCP 工具 + 1 个委派元工具），会话状态由 SessionStore 维护。"
+                f"（get_weather + {mcp_tools_len} 个 MCP 工具 + 1 个委派元工具），会话状态由 SessionStore 维护。{tone_note}"
             ),
             off=off1, dur=ctx.elapsed() - off1, ctx=f"{len(messages)} 条消息",
             payload={
@@ -248,7 +253,7 @@ async def _execute_loop(
                     f"上下文就绪：{history_turns} 轮历史（{history_len} 条消息）+ 当前 user，"
                     f"共 {len(messages)} 条消息；已注册 get_weather、{mcp_tools_len} 个 MCP 工具"
                     f"（{', '.join(mcp.tool_names) if mcp else ''}）与委派元工具 {DELEGATE_TOOL_NAME}。"
-                    f"可用子 Agent 角色：{', '.join(SUBAGENTS.keys())}。{trim_note}"
+                    f"可用子 Agent 角色：{', '.join(SUBAGENTS.keys())}。{tone_note}{trim_note}"
                 ),
             },
         )})
@@ -631,10 +636,12 @@ async def run_agent(
     history: list[dict[str, Any]] | None = None,
     turn: int = 1,
     context_meta: dict[str, Any] | None = None,
+    tone_id: str | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """逐条 yield (sse_type, data)，SSE、非流式接口与 CLI 共用同一套轨迹。
 
     history 为只读历史快照；本轮消息在内部工作副本中演化，成功后通过 commit 事件交回调用方持久化。
+    语气预设只在请求工作副本前置注入 system，commit 前剥离，不写入持久化历史。
     子 Agent 上下文始终留在局部副本中，仅摘要经 delegate_task 的 tool 结果回填主历史。
     """
     started = time.perf_counter()
@@ -642,14 +649,25 @@ async def run_agent(
     client = DeepSeekClient(s)
     mcp_tools = mcp.schemas if mcp else []
     all_schemas = [*TOOL_SCHEMAS, DELEGATE_SCHEMA, *mcp_tools]
+    preset = resolve_tone(tone_id, s.default_tone_id)
+    effective_tone = resolved_tone_id(tone_id, s.default_tone_id)
+    system_part: list[dict[str, Any]] = (
+        [{"role": "system", "content": preset.system}] if preset is not None else []
+    )
     base_history = list(history or [])
-    messages: list[dict[str, Any]] = [*base_history, {"role": "user", "content": message}]
+    messages: list[dict[str, Any]] = [*system_part, *base_history, {"role": "user", "content": message}]
+    meta = {
+        **(context_meta or {}),
+        "tone_injected": preset is not None,
+        "tone_id": effective_tone,
+        "tone_label": preset.label if preset is not None else "",
+    }
     ctx = RunContext(s=s, client=client, mcp=mcp, started=started, turn=turn)
 
     loop_result: dict[str, Any] = {}
     async for kind, data in _execute_loop(
         ctx, messages, all_schemas, max_rounds=MAX_TOOL_ROUNDS,
-        meta=context_meta, history_len=len(base_history), mcp_tools_len=len(mcp_tools),
+        meta=meta, history_len=len(base_history), mcp_tools_len=len(mcp_tools),
     ):
         if kind == "loop_result":
             loop_result = data
@@ -670,8 +688,9 @@ async def run_agent(
     cost = round(float(loop_result.get("cost_cny") or 0) + ctx.sub_cost, 6)
     answer = loop_result.get("answer") or ""
     tools = list(loop_result.get("tools") or [])
+    persist_messages = [m for m in loop_result["messages"] if m.get("role") != "system"]
     yield ("commit", {
-        "messages": loop_result["messages"],
+        "messages": persist_messages,
         "answer": answer, "usage": usage, "cost_cny": cost,
         "loops": loop_result["loops"], "tools": tools,
     })
@@ -679,5 +698,6 @@ async def run_agent(
         "answer": answer, "usage": usage, "cost_cny": cost,
         "model": loop_result.get("model") or s.model,
         "loops": loop_result["loops"], "tools": tools, "turn": turn,
+        "tone_id": effective_tone,
         "subagents": ctx.sub_calls,
     })

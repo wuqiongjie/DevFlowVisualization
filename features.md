@@ -11,6 +11,7 @@
 | 执行引擎 | `agent/runner.py` | `RunContext` + 主/子共用多轮上下文与工具调用循环，统一产出 SSE 事件流与内部 `commit` 事件 |
 | 子 Agent | `agent/subagent.py` | L1 同步串行委派：角色注册表、独立系统提示、工具白名单、`delegate_task` schema 与摘要回填 |
 | 会话存储 | `agent/session.py` | 内存会话、`prepare/commit/rollback` 事务、按轮裁剪与并发锁 |
+| 语气预设 | `agent/presets.py` | 6 项角色语气模板与 `tone_id` 解析（配置层，非长期记忆） |
 | 模型客户端 | `agent/deepseek.py` | DeepSeek OpenAI 兼容接口，流式解析与工具调用决策 |
 | 内置工具 | `agent/tools.py` | `get_weather` 天气查询与函数 schema |
 | MCP 客户端 | `agent/mcp_client.py` | 常驻 stdio 连接 Filesystem（只读）与 Fetch |
@@ -47,12 +48,12 @@
 | 方法与路径 | 已实现行为 |
 |---|---|
 | `GET /` | 托管 `index.html` |
-| `GET /api/health` | 返回密钥是否配置、模型、思考模式、BASE URL、工具列表（含 `delegate_task`）、子 Agent 角色 `subagents`、MCP 连接/错误状态及活跃会话统计 `sessions` |
-| `POST /api/chat` | 非流式多轮对话，返回 `answer`（仅主 Agent）、`model`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tools`、`subagents`（失败含 `error`） |
-| `POST /api/chat/stream` | SSE 流式多轮对话，禁用缓存与代理缓冲，逐条推送 `span / phase / delta / reasoning / reset / done / error`；子 `delta / reasoning / phase` 带 `agentId` |
+| `GET /api/health` | 返回密钥是否配置、模型、思考模式、BASE URL、工具列表（含 `delegate_task`）、子 Agent 角色 `subagents`、语气预设元数据 `tones` 与 `default_tone_id`、MCP 连接/错误状态及活跃会话统计 `sessions` |
+| `POST /api/chat` | 非流式多轮对话，返回 `answer`（仅主 Agent）、`model`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tone_id`、`tools`、`subagents`（失败含 `error`） |
+| `POST /api/chat/stream` | SSE 流式多轮对话，禁用缓存与代理缓冲，逐条推送 `span / phase / delta / reasoning / reset / done / error`；`done` 含 `tone_id`，子 `delta / reasoning / phase` 带 `agentId` |
 | `POST /api/session/reset` | 按 `session_id` 清空会话历史与轮次汇总，不存在时幂等成功 |
 
-- 请求体为 `{"message": "...", "session_id": "可选"}`；`done` 事件回传 `session_id` 与 `turn`，前端据此在后续请求中续接同一会话。
+- 请求体为 `{"message": "...", "session_id": "可选", "tone_id": "可选"}`；`done` 事件回传 `session_id`、`turn` 与 `tone_id`，前端据此在后续请求中续接同一会话并校正语气状态。
 - `span` 按 `seq` upsert：LLM、工具与委派边界均先推 `active=true` 帧，再以相同 `seq` 推最终结果帧；工具 Span 附 `channel: "mcp" | "builtin"`，子事件附 `agentId / parentSeq / depth / agentName`。
 - `phase` 推送 `thinking / reasoning / generating / tool_planning / mcp_call / tool_call / subagent_call`（含 `round` 及工具/委派元信息），驱动前端回复卡状态机；带 `agentId` 的子 phase 不覆盖主卡片状态。
 - 配置读取顺序为**环境变量优先、`.env` 兜底**，密钥不写入代码；默认模型 `deepseek-flash`、BASE URL `https://api.deepseek.com`、关闭思考链；CORS 全开以支持直接打开本地 `index.html`。
@@ -95,12 +96,21 @@
 
 ---
 
-## 9. 未实现边界（对照 `agent-concepts.md`）
+## 9. 角色语气预设（配置层，`agent/presets.py`）
+
+1. **预设表与解析**：6 项人工预置语气（`default` / `concise` / `formal` / `friendly` / `skeptical` / `industrial`），每项含 `id / label / desc / system`；`system` 统一附「只调整语言表达风格，不改变事实准确性、工具调用规则、安全约束与输出结构」边界声明。空值与未知 `tone_id` 回退 `DEFAULT_TONE_ID`（默认 `default`，不注入 `system`），不报 4xx。
+2. **注入与持久化分离**：`run_agent()` 按当前 `tone_id` 在主 Agent 请求工作副本前置注入 `system`，`commit` 前剥离；`SessionStore.messages` 与 `TurnRecord` 区间不含 `system`，因此按轮裁剪淘汰第 1 轮时不会丢失语气约束。Context Span 的 `payload.input.messages` 与真实请求体逐项一致，并标注语气标签。
+3. **作用边界与切换语义**：仅影响主 Agent，子 Agent 保持独立 `system` 与摘要格式；前端从 `/api/health.tones` 拉取预设渲染选择器，切换语气时自动 reset 会话并清空本地轨迹，回复卡显示 `TONE` 铭牌。`agent/__main__.py` 支持 `--tone`。
+4. **概念归属**：属提示词预设 / 系统指令配置（配置层），非长期记忆；详见 `tech-design/tone-presets.md`。
+
+---
+
+## 10. 未实现边界（对照 `agent-concepts.md`）
 
 | 通用概念 | 当前状态 |
 |---|---|
 | 对话历史、短期记忆、上下文裁剪 | **已实现**（第 4 节：服务端内存会话 + 按轮整轮淘汰与工具结果截断，进程重启后丢失） |
-| 长期记忆、摘要式压缩 / 卸载、跨会话持久化 | 未实现（会话仅存于进程内存；长文本采用字段级截断而非模型摘要） |
+| 长期记忆、摘要式压缩 / 卸载、跨会话持久化 | 未实现（会话仅存于进程内存；长文本采用字段级截断而非模型摘要；第 9 节语气预设属人工配置，不计入记忆） |
 | Plan-and-Execute、Re-Plan、Reflection / Reflexion | 未实现 |
 | 子智能体 / 上下文隔离（L1 同步串行委派） | **已实现**（第 8 节：`delegate_task` + 独立 `messages` + 角色工具白名单 + 摘要回填 + 父子轨迹可观测） |
 | 并行扇出 Fan-out、层级编排 / Handoff / Critic、A2A | 未实现（见 `tech-design/subagent.md` L2–L4） |

@@ -128,7 +128,7 @@ class RunnerMultiTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("done", events)
 
 
-def _fake_runner(message, mcp=None, *, history=None, turn=1, context_meta=None):
+def _fake_runner(message, mcp=None, *, history=None, turn=1, context_meta=None, tone_id=None):
     meta = context_meta or {}
 
     async def generator():

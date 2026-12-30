@@ -164,6 +164,7 @@ flowchart TD
 | Token 用量与费用 | `agent/trace.py` + 底部控制条 | 真实 token 统计与按峰谷单价估算的人民币 `¥` 费用，底栏显示会话累计轮次 |
 | 短期记忆 / 上下文工程 | `agent/session.py` | 已实现服务端内存会话（OpenAI `messages` 数组为唯一真源），按 `session_id` 续接历史；可选 `SESSION_TRIM_ENABLED=enabled` 按整轮淘汰并对超长 `tool` 结果做字段级截断，Context Span 同时给出裁剪预览 |
 | 子智能体 / 上下文隔离（L1） | `agent/subagent.py` + `delegate_task` | 主 Agent 通过元工具串行委派 `doc_reader / weather_analyst / web_researcher`；子 Agent 持有独立 `[system, user]` 上下文、独立系统提示与工具白名单，仅回传摘要并闭合 `tool_call_id`，不污染主 `SessionStore`；`depth` 上限 1 |
+| 角色语气预设（配置层 / 提示词模板） | `agent/presets.py` + `agent/runner.py` | 6 项人工预置语气模板按 `tone_id` 显式选择；每轮在请求工作副本前置注入 `system`，`commit` 前剥离，不写入 `SessionStore.messages`；仅作用主 Agent，前端切换即 reset 会话（详见 `tech-design/tone-presets.md`，**非长期记忆**） |
 | 长期记忆 / 摘要式压缩 | **未实现** | 会话仅存于进程内存，重启即清空；无跨会话持久化、向量检索与模型摘要续写 |
 | Plan-and-Execute / Reflection / 并行 Fan-out / Handoff / A2A | **未实现** | 当前为 ReAct 变体（多轮对话 + 工具调用 + L1 串行委派），见 `tech-design/subagent.md` L2–L4 |
 

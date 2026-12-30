@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from .config import ROOT, get_settings
 from .mcp_client import MCPManager
+from .presets import resolved_tone_id, tone_catalog
 from .runner import run_agent
 from .session import SessionStore
 from .subagent import DELEGATE_TOOL_NAME, SUBAGENTS
@@ -46,6 +47,7 @@ app.add_middleware(
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=20000)
     session_id: str | None = None
+    tone_id: str | None = None
 
 
 class ResetRequest(BaseModel):
@@ -63,6 +65,7 @@ def _health_sessions() -> dict[str, Any]:
 async def _chat_events(
     message: str,
     session_id: str | None,
+    tone_id: str | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """会话事务编排：读取历史快照 → 执行 Agent → 成功后提交，失败或断开回滚。"""
     s = get_settings()
@@ -85,6 +88,7 @@ async def _chat_events(
         history=prepared.history,
         turn=prepared.turn,
         context_meta=context_meta,
+        tone_id=tone_id,
     )
     try:
         async for kind, data in agent_iter:
@@ -104,7 +108,12 @@ async def _chat_events(
                 )
                 continue
             if kind == "done":
-                data = {**data, "session_id": sid, "turn": prepared.turn}
+                data = {
+                    **data,
+                    "session_id": sid,
+                    "turn": prepared.turn,
+                    "tone_id": resolved_tone_id(tone_id, s.default_tone_id),
+                }
             yield kind, data
     finally:
         await agent_iter.aclose()
@@ -128,6 +137,8 @@ async def health() -> dict[str, Any]:
         "base_url": s.base_url,
         "tools": [item["function"]["name"] for item in TOOL_SCHEMAS] + [DELEGATE_TOOL_NAME] + mcp_manager.tool_names,
         "subagents": list(SUBAGENTS.keys()),
+        "tones": tone_catalog(),
+        "default_tone_id": s.default_tone_id,
         "mcp": {
             "connected": [r["server_key"] for r in mcp_manager.init_reports],
             "tool_count": len(mcp_manager.tool_names),
@@ -155,7 +166,7 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
     tools: list[str] = []
     subagents: list[dict[str, Any]] = []
     error = ""
-    async for kind, data in _chat_events(message, req.session_id):
+    async for kind, data in _chat_events(message, req.session_id, req.tone_id):
         if kind == "span":
             spans[data["seq"]] = data["event"]
         elif kind == "delta":
@@ -185,6 +196,7 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
         "loops": loops,
         "turn": turn,
         "session_id": session_id,
+        "tone_id": resolved_tone_id(req.tone_id, get_settings().default_tone_id),
         "tools": tools,
         "subagents": subagents,
     }
@@ -199,7 +211,7 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
     message = req.message.strip()
 
     async def generator():
-        events = _chat_events(message, req.session_id)
+        events = _chat_events(message, req.session_id, req.tone_id)
         try:
             async for kind, data in events:
                 yield _sse(kind, data)

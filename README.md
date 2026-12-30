@@ -96,6 +96,7 @@ CLI 打印工具与 `[SUBAGENT]` 委派记录、回答及模型、圈数、工�
 | `MAX_HISTORY_TURNS` | `10` | 启用裁剪时最多保留的历史轮数 |
 | `MAX_HISTORY_CHARS` | `48000` | 启用裁剪时历史消息的字符预算 |
 | `SESSION_TRIM_ENABLED` | `disabled` | 设为 `enabled` 开启按轮裁剪；关闭时保留全量历史，Context Span 的 `OUTPUT` 仍给出裁剪预览 |
+| `DEFAULT_TONE_ID` | `default` | 默认角色语气预设（配置层）：`default` 不注入 `system`；可选 `concise` / `formal` / `friendly` / `skeptical` / `industrial` |
 | `HOST` / `PORT` | `127.0.0.1` / `8000` | 服务监听地址与端口 |
 | `DEEPSEEK_PRICE_*` | `deepseek-flash` 峰谷价 | 人民币 / 百万 token 单价，可按账号协议价覆盖 |
 
@@ -104,12 +105,12 @@ CLI 打印工具与 `[SUBAGENT]` 委派记录、回答及模型、圈数、工�
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 托管 `index.html` |
-| `GET /api/health` | 返回密钥是否已配置、当前模型、已注册工具列表（含 `delegate_task`）、子 Agent 角色 `subagents` 与活跃会话统计 `sessions` |
-| `POST /api/chat` | 非流式多轮对话，返回 `answer`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tools`、`subagents`（`answer` 只含主 Agent 文本） |
-| `POST /api/chat/stream` | SSE 流式多轮对话，事件类型：`span`（按 `seq` upsert，工具与委派边界含执行前 `active=true` 与完成后替换两帧，子事件附 `agentId / parentSeq / depth / agentName`）、`phase`（`thinking` / `reasoning` / `generating` / `tool_planning` / `mcp_call` / `tool_call` / `subagent_call`，含 `round` 及工具/委派元信息）、`delta`、`reasoning`、`reset`、`done`（含 `subagents` 与主+子合计 `usage / cost_cny`）、`error` |
+| `GET /api/health` | 返回密钥是否已配置、当前模型、已注册工具列表（含 `delegate_task`）、子 Agent 角色 `subagents`、语气预设元数据 `tones` 与 `default_tone_id`、活跃会话统计 `sessions` |
+| `POST /api/chat` | 非流式多轮对话，返回 `answer`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tone_id`、`tools`、`subagents`（`answer` 只含主 Agent 文本） |
+| `POST /api/chat/stream` | SSE 流式多轮对话，事件类型：`span`（按 `seq` upsert，工具与委派边界含执行前 `active=true` 与完成后替换两帧，子事件附 `agentId / parentSeq / depth / agentName`）、`phase`（`thinking` / `reasoning` / `generating` / `tool_planning` / `mcp_call` / `tool_call` / `subagent_call`，含 `round` 及工具/委派元信息）、`delta`、`reasoning`、`reset`、`done`（含 `tone_id`、`subagents` 与主+子合计 `usage / cost_cny`）、`error` |
 | `POST /api/session/reset` | 清空指定会话的历史与轮次汇总，请求体 `{"session_id": "..."}`，不存在时幂等成功 |
 
-请求体为 `{"message": "你的问题", "session_id": "可选"}`：不传 `session_id` 时服务端新建会话，`done` 事件回传 `session_id` 与 `turn` 供下一轮携带；仅成功产出最终回答后提交本轮历史，API 错误或客户端断开均回滚。`.env` 在每次请求时读取，保存后无需重启服务即可生效。
+请求体为 `{"message": "你的问题", "session_id": "可选", "tone_id": "可选"}`：不传 `session_id` 时服务端新建会话，`done` 事件回传 `session_id`、`turn` 与 `tone_id` 供下一轮续接与状态校正；语气由 `agent/presets.py` 静态预置，仅在主 Agent 请求工作副本前置注入 `system`，不写入会话历史（配置层，非长期记忆，见 `tech-design/tone-presets.md`）。仅成功产出最终回答后提交本轮历史，API 错误或客户端断开均回滚。`.env` 在每次请求时读取，保存后无需重启服务即可生效。
 
 ## 目录结构
 
@@ -124,6 +125,7 @@ agent/
   runner.py          # RunContext + 主/子共用执行循环、工具调用与统一事件流
   subagent.py        # 子 Agent 角色注册表、工具白名单与委派元工具 schema
   session.py         # 内存会话存储：事务提交/回滚、按轮裁剪与并发锁
+  presets.py         # 角色语气预设表与 tone_id 解析（配置层）
   trace.py           # 统一 Event/Span 构造与费用估算
   server.py          # FastAPI 路由与 SSE 服务
   __main__.py        # 命令行入口（单次调用）
