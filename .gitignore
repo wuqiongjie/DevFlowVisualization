@@ -1,7 +1,11 @@
 # WorkBuddy 项目数据（会话记忆、临时产物等）
 .workbuddy/
 
-# 本地密钥与 Python 缓存
+# 本地密钥、会话持久化数据库与 Python 缓存
 .env
+.data/
+*.db
+*.db-shm
+*.db-wal
 __pycache__/
 *.pyc

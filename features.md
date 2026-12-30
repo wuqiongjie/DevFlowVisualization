@@ -10,7 +10,7 @@
 |---|---|---|
 | 执行引擎 | `agent/runner.py` | `RunContext` + 主/子共用多轮上下文与工具调用循环，统一产出 SSE 事件流与内部 `commit` 事件 |
 | 子 Agent | `agent/subagent.py` | L1 同步串行委派：角色注册表、独立系统提示、工具白名单、`delegate_task` schema 与摘要回填 |
-| 会话存储 | `agent/session.py` | 内存会话、`prepare/commit/rollback` 事务、按轮裁剪与并发锁 |
+| 会话存储 | `agent/session.py`、`agent/store.py` | 内存会话 + 可选 SQLite 持久化镜像、`prepare/commit/rollback` 事务、按轮裁剪与并发锁 |
 | 语气预设 | `agent/presets.py` | 6 项角色语气模板与 `tone_id` 解析（配置层，非长期记忆） |
 | 模型客户端 | `agent/deepseek.py` | DeepSeek OpenAI 兼容接口，流式解析与工具调用决策 |
 | 内置工具 | `agent/tools.py` | `get_weather` 天气查询与函数 schema |
@@ -58,13 +58,14 @@
 - `phase` 推送 `thinking / reasoning / generating / tool_planning / mcp_call / tool_call / subagent_call`（含 `round` 及工具/委派元信息），驱动前端回复卡状态机；带 `agentId` 的子 phase 不覆盖主卡片状态。
 - 配置读取顺序为**环境变量优先、`.env` 兜底**，密钥不写入代码；默认模型 `deepseek-flash`、BASE URL `https://api.deepseek.com`、关闭思考链；CORS 全开以支持直接打开本地 `index.html`。
 
-## 4. 多轮会话存储与上下文裁剪（`agent/session.py`）
+## 4. 多轮会话存储与上下文裁剪（`agent/session.py`、`agent/store.py`）
 
 1. **唯一真源**：`Session.messages` 直接保存 OpenAI Chat Completion `messages` 数组（含 `assistant.tool_calls` 与 `role=tool` 完整闭环），`TurnRecord` 记录每轮 `[start, end)` 区间与 `user / answer / usage / cost_cny / loops / tools` 摘要；`reasoning_content` 不进入历史。
 2. **事务语义**：`prepare()` 取按 `session_id` 的 `asyncio.Lock` 并返回只读历史快照，不提前写入本轮 `user`；仅 `run_agent` 产出内部 `commit` 后由 `commit()` 原子覆盖消息序列并登记轮次；API 错误、轮数超限或 SSE 客户端断开均回滚释放锁，不污染历史。
 3. **按轮裁剪（可选）**：`SESSION_TRIM_ENABLED` 默认 `disabled` 保留全量历史并在 Context Span 的 `OUTPUT` 给出裁剪预览；设为 `enabled` 后按 `MAX_HISTORY_TURNS=10` 与 `MAX_HISTORY_CHARS=48000` 从旧到新整轮淘汰（不拆开 `tool_calls` 与 `tool`），单轮自身超限时先对 `tool` 结果做 JSON 字段级截断，再按 `tool → assistant → user` 压缩长文本；至少保留最新一轮。
 4. **区间一致性**：`commit()` 按 `Prepared.trim_start` 与 `kept_turns` 丢弃淘汰轮并平移保留轮的 `[start, end)`，轮号按 `上一轮 turn + 1` 递增，避免裁剪后下标漂移或轮号重复。
 5. **生命周期**：`prepare()` 时惰性执行空闲 TTL（`SESSION_TTL_MINUTES=30`）与 LRU 上限（`MAX_SESSIONS=100`）回收，跳过进行中的会话；`/api/session/reset` 幂等清空。
+6. **L1 会话持久化（可选）**：`SESSION_PERSISTENCE=enabled` 时通过 `agent/store.py` 以 SQLite（Python 标准库 `sqlite3`，WAL 模式）镜像落盘，默认路径 `.data/sessions.db`（`SESSION_DB_PATH` 可覆盖，`.data/` 已忽略）。启动时全量加载未过期会话，`commit()` 在会话锁内先写库成功后替换内存，`reset` / `sweep` 同步删库；单行 JSON 损坏跳过并告警，未知 `session_id` 按新会话处理。前端将 `session_id` 存入 `localStorage` 并在「新会话」时清除，`/api/health.sessions` 展示 `persistence` 与数据库文件名；`/api/chat`、`/api/chat/stream` 与 SSE 事件契约不变（详见 `tech-design/session-persistence.md`）。
 
 ## 5. 统一轨迹与费用计量（`agent/trace.py`）
 
@@ -109,8 +110,9 @@
 
 | 通用概念 | 当前状态 |
 |---|---|
-| 对话历史、短期记忆、上下文裁剪 | **已实现**（第 4 节：服务端内存会话 + 按轮整轮淘汰与工具结果截断，进程重启后丢失） |
-| 长期记忆、摘要式压缩 / 卸载、跨会话持久化 | 未实现（会话仅存于进程内存；长文本采用字段级截断而非模型摘要；第 9 节语气预设属人工配置，不计入记忆） |
+| 对话历史、短期记忆、上下文裁剪 | **已实现**（第 4 节：服务端内存会话 + 按轮整轮淘汰与工具结果截断） |
+| 跨会话持久化（L1） | **已实现**（第 4.6 节：可选 SQLite 会话镜像，跨进程重启续接；需 `SESSION_PERSISTENCE=enabled`） |
+| 长期记忆（L2+ 事实记忆、摘要式压缩 / 卸载、向量检索） | 未实现（长文本采用字段级截断而非模型摘要；第 9 节语气预设属人工配置，不计入记忆；演进路线见 `tech-design/session-persistence.md` 第 10 节） |
 | Plan-and-Execute、Re-Plan、Reflection / Reflexion | 未实现 |
 | 子智能体 / 上下文隔离（L1 同步串行委派） | **已实现**（第 8 节：`delegate_task` + 独立 `messages` + 角色工具白名单 + 摘要回填 + 父子轨迹可观测） |
 | 并行扇出 Fan-out、层级编排 / Handoff / Critic、A2A | 未实现（见 `tech-design/subagent.md` L2–L4） |

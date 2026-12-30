@@ -64,6 +64,9 @@ class Settings:
     max_history_turns: int
     max_history_chars: int
     session_trim_enabled: bool
+    # L1 会话持久化：默认关闭以保持内存会话行为，enabled 时以 SQLite 镜像落盘
+    session_persistence: bool
+    session_db_path: str
     # 角色语气预设（配置层）：默认不注入 system，保持向后兼容
     default_tone_id: str
 
@@ -97,6 +100,10 @@ def get_settings() -> Settings:
         max_history_chars=max(1000, _int("MAX_HISTORY_CHARS", 48000)),
         session_trim_enabled=os.environ.get("SESSION_TRIM_ENABLED", "disabled").strip().lower()
         in ("1", "true", "yes", "enabled", "on"),
+        session_persistence=os.environ.get("SESSION_PERSISTENCE", "disabled").strip().lower()
+        in ("1", "true", "yes", "enabled", "on"),
+        session_db_path=os.environ.get("SESSION_DB_PATH", ".data/sessions.db").strip()
+        or ".data/sessions.db",
         default_tone_id=(
             tone_id if (tone_id := os.environ.get("DEFAULT_TONE_ID", DEFAULT_TONE_ID).strip()) in TONE_PRESETS
             else DEFAULT_TONE_ID

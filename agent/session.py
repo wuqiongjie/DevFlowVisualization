@@ -1,19 +1,25 @@
-"""多轮对话会话存储：内存会话 + 按轮裁剪 + 事务与并发控制。
+"""多轮对话会话存储：内存会话 + SQLite 持久化镜像 + 按轮裁剪 + 事务与并发控制。
 
 会话状态仅由本模块持有；run_agent 只接收只读 history 快照，不感知 SessionStore。
+SQLite 作为持久化镜像由 agent/store.py 提供，内存仍是运行时真源。
 """
 from __future__ import annotations
 
 import asyncio
 import copy
 import json
+import logging
 import secrets
 import time
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 from typing import Any, AsyncIterator
 
 from .config import Settings
+from .store import SQLiteStore
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -234,9 +240,53 @@ def _trim_history(
 class SessionStore:
     """会话状态所有者：ID 分配、事务、按轮裁剪、并发锁与空闲回收。"""
 
-    def __init__(self) -> None:
+    def __init__(self, db_path: str | Path | None = None) -> None:
         self._sessions: dict[str, Session] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._store: SQLiteStore | None = SQLiteStore(db_path) if db_path is not None else None
+
+    @property
+    def persistent(self) -> bool:
+        return self._store is not None
+
+    def _serialize(self, session: Session) -> dict[str, Any]:
+        return {
+            "id": session.id,
+            "messages": session.messages,
+            "turns": [asdict(t) for t in session.turns],
+            "created_at": session.created_at,
+            "updated_at": session.updated_at,
+            "version": session.version,
+        }
+
+    def open(self, settings: Settings) -> None:
+        """打开数据库并加载未过期会话；内存模式为无操作。"""
+        if self._store is None:
+            return
+        self._store.open()
+        for record in self._store.load_all():
+            try:
+                turns = [TurnRecord(**t) for t in record["turns"]]
+                session = Session(
+                    id=record["id"],
+                    messages=record["messages"],
+                    turns=turns,
+                    created_at=record["created_at"],
+                    updated_at=record["updated_at"],
+                    version=record["version"],
+                )
+            except (TypeError, ValueError, KeyError) as exc:
+                logger.warning("跳过损坏的会话记录 %s: %s", record["id"], exc)
+                continue
+            self._sessions[session.id] = session
+        self.sweep(settings)
+
+    def close(self) -> None:
+        """释放内存缓存与锁并关闭连接，保留库文件。"""
+        self._sessions.clear()
+        self._locks.clear()
+        if self._store is not None:
+            self._store.close()
 
     def _new_id(self) -> str:
         while True:
@@ -269,19 +319,21 @@ class SessionStore:
             "active": len(self._sessions),
             "max": settings.max_sessions if settings else 0,
             "ttl_minutes": settings.session_ttl_minutes if settings else 0,
+            "persistence": "sqlite" if self.persistent else "memory",
+            "db_path": self._store.path.name if self._store is not None else None,
         }
 
     def sweep(self, settings: Settings) -> int:
-        """惰性清理：空闲超时与 LRU 上限；跳过正在事务中的会话。"""
+        """惰性清理：空闲超时与 LRU 上限；跳过正在事务中的会话并同步删库。"""
         now = time.time()
         ttl = max(1, settings.session_ttl_minutes) * 60
-        removed = 0
+        removed_ids: list[str] = []
         for sid, sess in list(self._sessions.items()):
             if self._is_locked(sid):
                 continue
             if now - sess.updated_at > ttl:
                 self._sessions.pop(sid, None)
-                removed += 1
+                removed_ids.append(sid)
 
         max_sessions = max(1, settings.max_sessions)
         while len(self._sessions) > max_sessions:
@@ -290,15 +342,18 @@ class SessionStore:
                 break
             _, sid = min(idle)
             self._sessions.pop(sid, None)
-            removed += 1
+            removed_ids.append(sid)
 
         # 清理无会话且未被持有的孤儿锁，避免 reset/淘汰后锁对象残留
         for sid in list(self._locks):
             if sid not in self._sessions and not self._is_locked(sid):
                 self._locks.pop(sid, None)
-        return removed
+        if self._store is not None:
+            self._store.delete_many(removed_ids)
+        return len(removed_ids)
 
     def clear(self) -> None:
+        """仅清理内存缓存与锁，不删除持久化数据（供测试与内存模式使用）。"""
         self._sessions.clear()
         self._locks.clear()
 
@@ -311,12 +366,13 @@ class SessionStore:
         """获取会话锁并返回只读历史快照；本轮 user 不写入会话，待 commit 提交。"""
         self.sweep(settings)
         sid = session_id if session_id and session_id in self._sessions else self._new_id()
+        await self._lock_for(sid).acquire()
+        # 取锁后再读取会话对象，确保并发等待者拿到 commit 替换后的最新实例
         session = self._sessions.get(sid)
         if session is None:
             now = time.time()
             session = Session(id=sid, created_at=now, updated_at=now)
             self._sessions[sid] = session
-        await self._lock_for(sid).acquire()
         # 始终计算裁剪预览：裁剪关闭时保留全量历史，并报告「若启用裁剪」的变化
         trimmed = _trim_history(session.messages, session.turns, settings)
         if settings.session_trim_enabled:
@@ -370,30 +426,42 @@ class SessionStore:
                 return
             if kept_turns is not None:
                 offset = max(0, trim_start or 0)
-                session.turns = [
+                turns = [
                     replace(t, start=max(0, t.start - offset), end=max(0, t.end - offset))
                     for t in kept_turns
                 ]
-            start = session.turns[-1].end if session.turns else 0
-            turn_no = session.turns[-1].turn + 1 if session.turns else 1
+            else:
+                turns = list(session.turns)
+            start = turns[-1].end if turns else 0
+            turn_no = turns[-1].turn + 1 if turns else 1
             copied = copy.deepcopy(list(messages))
-            session.messages = copied
-            session.turns.append(
-                TurnRecord(
-                    turn=turn_no,
-                    user=user,
-                    answer=answer,
-                    usage=dict(usage or {}),
-                    cost_cny=float(cost_cny or 0),
-                    loops=int(loops or 1),
-                    tools=list(tools or []),
-                    created_at=time.time(),
-                    start=start,
-                    end=len(copied),
-                )
+            now = time.time()
+            updated = Session(
+                id=session.id,
+                messages=copied,
+                turns=[
+                    *turns,
+                    TurnRecord(
+                        turn=turn_no,
+                        user=user,
+                        answer=answer,
+                        usage=dict(usage or {}),
+                        cost_cny=float(cost_cny or 0),
+                        loops=int(loops or 1),
+                        tools=list(tools or []),
+                        created_at=now,
+                        start=start,
+                        end=len(copied),
+                    ),
+                ],
+                created_at=session.created_at,
+                updated_at=now,
+                version=session.version + 1,
             )
-            session.updated_at = time.time()
-            session.version += 1
+            # 先落库成功再替换内存，避免内存与磁盘出现单边提交
+            if self._store is not None:
+                self._store.upsert(self._serialize(updated))
+            self._sessions[session_id] = updated
         finally:
             self._release(session_id)
 
@@ -407,6 +475,8 @@ class SessionStore:
             return
         lock = self._lock_for(session_id)
         async with lock:
+            if self._store is not None:
+                self._store.delete(session_id)
             self._sessions.pop(session_id, None)
 
     @asynccontextmanager

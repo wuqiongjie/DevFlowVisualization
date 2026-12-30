@@ -149,7 +149,7 @@ flowchart TD
 
 ## 4. 与本项目实现的映射
 
-本项目的真实运行时为 Python FastAPI + DeepSeek 的多轮对话 Agent：通过服务端内存会话保存完整的 `messages` 历史与工具调用闭环，支持可选按轮裁剪控制上下文长度，并落地 L1 同步串行子 Agent 委派（独立上下文 + 工具白名单 + 摘要回填）；**不做跨会话长期记忆、摘要式压缩、并行扇出与层级编排**，以便清晰呈现「感知 → 推理 → 行动 → 观察」的通用循环。
+本项目的真实运行时为 Python FastAPI + DeepSeek 的多轮对话 Agent：通过服务端内存会话保存完整的 `messages` 历史与工具调用闭环，支持可选按轮裁剪控制上下文长度，并落地 L1 同步串行子 Agent 委派（独立上下文 + 工具白名单 + 摘要回填）；**默认不做跨会话持久化与长期记忆、摘要式压缩、并行扇出与层级编排**（L1 会话持久化已作为可选能力实现），以便清晰呈现「感知 → 推理 → 行动 → 观察」的通用循环。
 
 | 通用概念 | 本项目落点 | 说明 |
 |---|---|---|
@@ -163,9 +163,10 @@ flowchart TD
 | Trace / Span / Event 可视化 | `index.html` | 左侧多轮回执卡、右侧「执行流水 + 时间线 + Span 详情」按轮累加联动；可切换「全部轮次 / 只看本轮」与重放 |
 | Token 用量与费用 | `agent/trace.py` + 底部控制条 | 真实 token 统计与按峰谷单价估算的人民币 `¥` 费用，底栏显示会话累计轮次 |
 | 短期记忆 / 上下文工程 | `agent/session.py` | 已实现服务端内存会话（OpenAI `messages` 数组为唯一真源），按 `session_id` 续接历史；可选 `SESSION_TRIM_ENABLED=enabled` 按整轮淘汰并对超长 `tool` 结果做字段级截断，Context Span 同时给出裁剪预览 |
+| 跨会话持久化（L1） | `agent/store.py` + `agent/session.py` | 可选 `SESSION_PERSISTENCE=enabled` 将会话镜像落盘至 SQLite（`messages` 与 `TurnRecord` 同事务写入，启动时全量加载），跨进程重启仍可凭 `session_id` 续接；前端 `localStorage` 保存 `session_id`，不改 SSE 契约（详见 `tech-design/session-persistence.md`） |
 | 子智能体 / 上下文隔离（L1） | `agent/subagent.py` + `delegate_task` | 主 Agent 通过元工具串行委派 `doc_reader / weather_analyst / web_researcher`；子 Agent 持有独立 `[system, user]` 上下文、独立系统提示与工具白名单，仅回传摘要并闭合 `tool_call_id`，不污染主 `SessionStore`；`depth` 上限 1 |
 | 角色语气预设（配置层 / 提示词模板） | `agent/presets.py` + `agent/runner.py` | 6 项人工预置语气模板按 `tone_id` 显式选择；每轮在请求工作副本前置注入 `system`，`commit` 前剥离，不写入 `SessionStore.messages`；仅作用主 Agent，前端切换即 reset 会话（详见 `tech-design/tone-presets.md`，**非长期记忆**） |
-| 长期记忆 / 摘要式压缩 | **未实现** | 会话仅存于进程内存，重启即清空；无跨会话持久化、向量检索与模型摘要续写 |
+| 长期记忆（L2+）/ 摘要式压缩 | **未实现** | L1 仅做会话持久化镜像（情节记忆的跨重启保存），无事实记忆、向量检索与模型摘要续写；演进路线见 `tech-design/session-persistence.md` 第 10 节 |
 | Plan-and-Execute / Reflection / 并行 Fan-out / Handoff / A2A | **未实现** | 当前为 ReAct 变体（多轮对话 + 工具调用 + L1 串行委派），见 `tech-design/subagent.md` L2–L4 |
 
 ---

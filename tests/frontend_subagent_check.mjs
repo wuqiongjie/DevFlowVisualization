@@ -20,7 +20,14 @@ class El {
     this.scrollHeight = 100;
     this.clientHeight = 100;
     this.disabled = false;
-    this.classList = { add() {}, remove() {}, toggle() {} };
+    this._classes = new Set();
+    const classes = this._classes;
+    this.classList = {
+      add(c) { classes.add(c); },
+      remove(c) { classes.delete(c); },
+      contains(c) { return classes.has(c); },
+      toggle(c) { classes.has(c) ? classes.delete(c) : classes.add(c); },
+    };
   }
   addEventListener() {}
   querySelectorAll() { return []; }
@@ -38,8 +45,16 @@ const document = {
 };
 
 let sseSent = false;
+const store = new Map();
+const localStorage = {
+  getItem(k) { return store.has(k) ? store.get(k) : null; },
+  setItem(k, v) { store.set(k, String(v)); },
+  removeItem(k) { store.delete(k); },
+};
+localStorage.setItem('devflow.session_id', 'restored-id');
 const context = {
   console,
+  localStorage,
   location: { protocol: 'http:' },
   document,
   navigator: {},
@@ -53,7 +68,7 @@ const context = {
   JSON,
   fetch: async (url) => {
     if (String(url).endsWith('/api/health')) {
-      return { ok: true, json: async () => ({ key_configured: true }) };
+      return { ok: true, json: async () => ({ key_configured: true, sessions: { persistence: 'sqlite' } }) };
     }
     if (String(url).endsWith('/api/chat/stream')) {
       const encoder = new TextEncoder();
@@ -120,5 +135,12 @@ assert.ok(detailHtml.includes('子循环 第'), '子 Span 详情圈数应标注�
 assert.ok(detailHtml.includes('子内部摘要'), '子 Span 详情可见子 OUTPUT');
 assert.equal(els.get('detailKind').textContent.includes('SUB 文档阅读员'), true, '详情标题含子 Agent 标识');
 assert.ok(chatHtml.includes('SUB <b>1</b>'), '回执卡应统计 1 次子 Agent 委派');
+
+assert.equal(vm.runInContext('LIVE_SESSION.sessionId', context), 'restored-id', '初始化应从 localStorage 恢复 session_id');
+assert.equal(els.get('metaPersist').classList.contains('show'), true, '持久化开启时展示 PERSIST 标识');
+vm.runInContext('saveSessionId("saved-id")', context);
+assert.equal(localStorage.getItem('devflow.session_id'), 'saved-id', 'done 后保存 session_id');
+await vm.runInContext('resetSession()', context);
+assert.equal(localStorage.getItem('devflow.session_id'), null, '新会话应清除 localStorage 中的 session_id');
 
 console.log('frontend subagent SSE checks passed');

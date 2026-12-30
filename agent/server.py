@@ -19,11 +19,16 @@ from .subagent import DELEGATE_TOOL_NAME, SUBAGENTS
 from .tools import TOOL_SCHEMAS
 
 mcp_manager = MCPManager()
-session_store = SessionStore()
+_startup_settings = get_settings()
+session_store = SessionStore(
+    db_path=(ROOT / _startup_settings.session_db_path) if _startup_settings.session_persistence else None
+)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # 加载持久化会话镜像；退出时仅释放连接，不删除库文件
+    session_store.open(get_settings())
     # MCP stdio 子进程在 lifespan 单任务内启动与销毁，所有请求共享常驻会话
     try:
         await mcp_manager.start()
@@ -31,7 +36,7 @@ async def lifespan(_app: FastAPI):
         mcp_manager.startup_errors["manager"] = f"{type(exc).__name__}: {exc}"
     yield
     await mcp_manager.close()
-    session_store.clear()
+    session_store.close()
 
 
 app = FastAPI(title="Tool-Calling Agent", version="0.4.0", lifespan=lifespan)

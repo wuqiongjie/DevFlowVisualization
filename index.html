@@ -204,6 +204,8 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .chat-meta-row { display: flex; justify-content: space-between; gap: 8px; line-height: 1.8; border-bottom: 1px dashed var(--border); }
 .chat-meta-row:last-child { border-bottom: none; }
 .chat-meta-row span:last-child { color: var(--text-2); font-family: var(--font-mono); }
+.persist-badge { display: none; padding: 0 4px; margin-right: 4px; border: 1px solid var(--accent); color: var(--accent); font: 9px var(--font-mono); letter-spacing: .08em; vertical-align: 1px; }
+.persist-badge.show { display: inline-block; }
 .chat-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 14px; }
 .msg { max-width: 94%; }
 .msg.user { align-self: flex-end; width: 92%; }
@@ -529,7 +531,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
       <div class="chat-meta">
         <div class="chat-meta-title">SESSION PARAMS</div>
         <div class="chat-meta-row"><span>任务</span><span id="metaTask">天气 + MCP 工具调用（DeepSeek）</span></div>
-        <div class="chat-meta-row"><span>会话 ID</span><span id="metaSessionId">live_tool_call</span></div>
+        <div class="chat-meta-row"><span>会话 ID</span><span><span id="metaPersist" class="persist-badge">PERSIST</span><span id="metaSessionId">待分配</span></span></div>
         <div class="chat-meta-row"><span>通道</span><span id="metaChannel">agent / deepseek + tools</span></div>
         <div class="chat-meta-row"><span>语气</span><span id="metaTone">标准作业</span></div>
       </div>
@@ -605,9 +607,19 @@ function toneDesc(id) {
   const hit = TONE_CATALOG.find(t => t.id === id);
   return hit ? hit.desc : '不注入语气指令，保持默认回答';
 }
+const SESSION_KEY = 'devflow.session_id';
+function loadSavedSessionId() {
+  try { return localStorage.getItem(SESSION_KEY) || null; } catch (_) { return null; }
+}
+function saveSessionId(sid) {
+  try {
+    if (sid) localStorage.setItem(SESSION_KEY, sid);
+    else localStorage.removeItem(SESSION_KEY);
+  } catch (_) {}
+}
 const LIVE_SESSION = {
   id: 'LIVE', label: 'LIVE · 工具调用', task: '多轮对话 + 天气 / MCP 工具调用（DeepSeek）',
-  sessionId: null, toneId: 'default', events: [], turns: [], eventsByTurn: []
+  sessionId: loadSavedSessionId(), toneId: 'default', events: [], turns: [], eventsByTurn: []
 };
 function renderToneSelect() {
   const sel = $('toneSelect');
@@ -1319,6 +1331,7 @@ async function sendChat() {
       state.liveError = '';
       if (msg.session_id) {
         LIVE_SESSION.sessionId = msg.session_id;
+        saveSessionId(msg.session_id);
         $('metaSessionId').textContent = msg.session_id;
       }
       if (msg.tone_id) {
@@ -1442,6 +1455,7 @@ async function resetSession() {
     // 服务端可能已重启，本地仍清空会话引用
   }
   LIVE_SESSION.sessionId = null;
+  saveSessionId(null);
   LIVE_SESSION.events = [];
   LIVE_SESSION.turns = [];
   LIVE_SESSION.eventsByTurn = [];
@@ -1487,6 +1501,7 @@ setInterval(() => {
 }, 200);
 initLive();
 fetch(API_BASE + '/api/health').then(r => r.json()).then(d => {
+  if (d.sessions && d.sessions.persistence === 'sqlite') $('metaPersist').classList.add('show');
   if (Array.isArray(d.tones) && d.tones.length) TONE_CATALOG = d.tones;
   if (!toneInitialized && d.default_tone_id) LIVE_SESSION.toneId = d.default_tone_id;
   renderToneSelect();
