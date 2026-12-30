@@ -237,6 +237,15 @@ def _trim_history(
     )
 
 
+def title_of(session: Session, limit: int = 32) -> str:
+    """由首轮用户提问派生会话标题，不额外调用模型、不新增存储字段。"""
+    for turn in session.turns:
+        text = " ".join(str(turn.user or "").split())
+        if text:
+            return text if len(text) <= limit else text[:limit] + "…"
+    return "空会话"
+
+
 class SessionStore:
     """会话状态所有者：ID 分配、事务、按轮裁剪、并发锁与空闲回收。"""
 
@@ -321,6 +330,55 @@ class SessionStore:
             "ttl_minutes": settings.session_ttl_minutes if settings else 0,
             "persistence": "sqlite" if self.persistent else "memory",
             "db_path": self._store.path.name if self._store is not None else None,
+        }
+
+    def _summary(self, session: Session) -> dict[str, Any]:
+        """构造会话列表条目：仅含展示摘要，不返回完整 messages 与工具载荷。"""
+        return {
+            "id": session.id,
+            "title": title_of(session),
+            "turns": len(session.turns),
+            "cost_cny": round(sum(float(t.cost_cny or 0) for t in session.turns), 6),
+            "tokens_in": sum(int((t.usage or {}).get("prompt_tokens") or 0) for t in session.turns),
+            "tokens_out": sum(int((t.usage or {}).get("completion_tokens") or 0) for t in session.turns),
+            "created_at": float(session.created_at),
+            "updated_at": float(session.updated_at),
+            "busy": self._is_locked(session.id),
+        }
+
+    def list_summaries(self, settings: Settings | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """按最近更新倒序返回会话摘要；传入 settings 时先执行惰性回收。"""
+        if settings is not None:
+            self.sweep(settings)
+        ordered = sorted(
+            self._sessions.values(),
+            key=lambda s: (s.updated_at, s.created_at),
+            reverse=True,
+        )
+        if limit > 0:
+            ordered = ordered[:limit]
+        return [self._summary(s) for s in ordered]
+
+    def get_detail(self, sid: str) -> dict[str, Any] | None:
+        """返回单会话摘要与逐轮展示记录；不存在时返回 None。"""
+        session = self._sessions.get(sid)
+        if session is None:
+            return None
+        return {
+            **self._summary(session),
+            "turns": [
+                {
+                    "turn": t.turn,
+                    "user": t.user,
+                    "answer": t.answer,
+                    "usage": dict(t.usage or {}),
+                    "cost_cny": float(t.cost_cny or 0),
+                    "loops": int(t.loops or 1),
+                    "tools": list(t.tools or []),
+                    "created_at": float(t.created_at),
+                }
+                for t in session.turns
+            ],
         }
 
     def sweep(self, settings: Settings) -> int:

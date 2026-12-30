@@ -52,6 +52,8 @@
 | `POST /api/chat` | 非流式多轮对话，返回 `answer`（仅主 Agent）、`model`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tone_id`、`tools`、`subagents`（失败含 `error`） |
 | `POST /api/chat/stream` | SSE 流式多轮对话，禁用缓存与代理缓冲，逐条推送 `span / phase / delta / reasoning / reset / done / error`；`done` 含 `tone_id`，子 `delta / reasoning / phase` 带 `agentId` |
 | `POST /api/session/reset` | 按 `session_id` 清空会话历史与轮次汇总，不存在时幂等成功 |
+| `GET /api/sessions?limit=50` | 按 `updated_at` 倒序返回活跃会话摘要（标题由首轮提问派生、轮数、累计费用与 token、`busy` 标记），附 `sessions` 活跃统计；惰性执行 TTL/LRU 回收 |
+| `GET /api/sessions/{session_id}` | 返回单会话摘要与逐轮展示记录（不含 `messages` 与内部区间），供切换会话时重建左侧对话卡片；未知或已回收 ID 返回 404 |
 
 - 请求体为 `{"message": "...", "session_id": "可选", "tone_id": "可选"}`；`done` 事件回传 `session_id`、`turn` 与 `tone_id`，前端据此在后续请求中续接同一会话并校正语气状态。
 - `span` 按 `seq` upsert：LLM、工具与委派边界均先推 `active=true` 帧，再以相同 `seq` 推最终结果帧；工具 Span 附 `channel: "mcp" | "builtin"`，子事件附 `agentId / parentSeq / depth / agentName`。
@@ -75,14 +77,18 @@
 
 ## 6. 前端可视化与交互（`index.html`）
 
-1. **左侧会话终端**
+1. **会话列表（底部通栏横向会话带，独立于左侧聊天窗）**
+   - 从 `GET /api/sessions` 拉取服务端活跃会话，按最近更新倒序以横向卡片呈现（220px 宽，上行两位序号 + 首轮提问派生标题 + 删除，下行 `T0N · ¥累计费用`），横向滚动；选中态左侧 3px 安全黄竖条 + `--accent-soft`；固定头区提供 `＋ 新会话`，执行中禁用切换/新建/删除。≤768px 隐藏标题、卡片收至 180px。
+   - 启动或点选会话时调用 `GET /api/sessions/{id}`，用 `TurnRecord` 重建左侧多轮回执卡并写入 `localStorage` 的 `session_id`，后续提问自动续接；刷新后本地失效 ID 在列表拉取成功时清除，拉取失败时保留。
+   - 选项一范围：右侧执行流水 / 时间线 / Span 详情不做服务端存档，切换或恢复历史会话时清空轨迹并显示「历史会话无轨迹存档 · 新提问将重新记录执行流水」；详见 `tech-design/session-list.md`。
+2. **左侧会话终端**
    - 真实输入：Enter 发送、Shift+Enter 换行；有内容时启用「发送」按钮；待机占位提供 4 个快捷预设（TOOL / MCP / MCP+TOOL / SUBAGENT），点击填入输入框；「新会话」按钮调用 `/api/session/reset` 并清空本地轨迹。
    - 多轮工业回执卡列表：每轮由 USER INPUT 气泡 + Agent 卡片组成，附 `T01 / T02 …` 轮次铭牌；状态色仅三种（进行中安全黄 / 成功工业绿 / 失败警示红），顶部状态栏含 `RUN`/`DONE`/`ERR` 铭牌、阶段标题与实时计时（`subagent_call` 显示「委派子 Agent」）；下方依次为可折叠思考过程（已归档轮默认折叠）、轻量 Markdown 回答区（标题、粗体、行内代码、代码围栏、列表、表格、链接，带流式光标）与底部 `LOOP / MCP / TOOL / SUB / TOK / ¥费用` 统计回执；子 `delta / reasoning / phase` 按 `agentId` 隔离，不进入主气泡。
-2. **执行流水（按轮累加）**：工单日志行（两位序号 + 方形状态灯 + 时间戳 + 冲压类别徽章 + 标题/轮次/圈数 + 耗时），偶数行交替底色；每轮服务端 `seq` 映射到全局连续下标并附 `T0N` 轮次标记；委派边界使用工业绿 `SUB` 徽章，子事件附 `SUB·角色名` 与 12px 缩进；点击按组件筛选并显示「仅显示：×」清除铭牌；支持键盘 Enter/Space。
-3. **时间线（按轮累加）**：顶部刻度尺 + 凹槽轨道 + 25% 刻度竖线 + 实心金属色条（LLM 黄 / 工具钢蓝 / 委派与记忆技能绿 / 权限灰白），跨轮累加时间偏移保证单调连续，子事件以 `SUB·角色名` 前缀标识；点击联动筛选与详情；面板头可切换「全部轮次 / 只看本轮」。
-4. **Span 详情**：方灯 + 状态徽章 + 轮次/全局序号/标题、虚线分隔 KV 参数表（LLM 双列紧凑指标）、`IN / OUT` 代码块（对象格式化 JSON、字符计数、展开/收起与复制，默认限高 132px）、左侧 3px 黄竖线 REASONING 备注区；流式回答过程中 OUTPUT 随 `delta` 渐进刷新；子事件额外展示「所属子 Agent · 委派 #seq」与「子循环 第 X / Y 圈」；Context Span 展示真实历史消息与裁剪预览。
-5. **底部通栏控制条**：暂停/继续、重放刚完成的真实执行链路、`CALLS / TOKENS IN-OUT / COST ¥ / LOOP / TURNS` 会话累计统计，以及 `LIVE TRACE / PAUSED / TRACE DONE` 运行指示。
-6. **布局与状态**：工业控制台视觉，100vh 页面锁定无滚动条，主体 1440px 居中、底栏通栏；1180px 与 768px 两档响应式降级；具备空态、斜纹骨架条、错误态及服务未启动/密钥未配置提示。
+3. **执行流水（按轮累加）**：工单日志行（两位序号 + 方形状态灯 + 时间戳 + 冲压类别徽章 + 标题/轮次/圈数 + 耗时），偶数行交替底色；每轮服务端 `seq` 映射到全局连续下标并附 `T0N` 轮次标记；委派边界使用工业绿 `SUB` 徽章，子事件附 `SUB·角色名` 与 12px 缩进；点击按组件筛选并显示「仅显示：×」清除铭牌；支持键盘 Enter/Space。
+4. **时间线（按轮累加）**：顶部刻度尺 + 凹槽轨道 + 25% 刻度竖线 + 实心金属色条（LLM 黄 / 工具钢蓝 / 委派与记忆技能绿 / 权限灰白），跨轮累加时间偏移保证单调连续，子事件以 `SUB·角色名` 前缀标识；点击联动筛选与详情；面板头可切换「全部轮次 / 只看本轮」。
+5. **Span 详情**：方灯 + 状态徽章 + 轮次/全局序号/标题、虚线分隔 KV 参数表（LLM 双列紧凑指标）、`IN / OUT` 代码块（对象格式化 JSON、字符计数、展开/收起与复制，默认限高 132px）、左侧 3px 黄竖线 REASONING 备注区；流式回答过程中 OUTPUT 随 `delta` 渐进刷新；子事件额外展示「所属子 Agent · 委派 #seq」与「子循环 第 X / Y 圈」；Context Span 展示真实历史消息与裁剪预览。
+6. **底部通栏控制条**：暂停/继续、重放刚完成的真实执行链路、`CALLS / TOKENS IN-OUT / COST ¥ / LOOP / TURNS` 会话累计统计，以及 `LIVE TRACE / PAUSED / TRACE DONE` 运行指示。
+7. **布局与状态**：工业控制台视觉，100vh 页面锁定无滚动条，主体 1440px 居中、底栏通栏；1180px 与 768px 两档响应式降级；具备空态、斜纹骨架条、错误态及服务未启动/密钥未配置提示。
 
 ## 7. 命令行入口（`agent/__main__.py`）
 
@@ -117,6 +123,6 @@
 | 子智能体 / 上下文隔离（L1 同步串行委派） | **已实现**（第 8 节：`delegate_task` + 独立 `messages` + 角色工具白名单 + 摘要回填 + 父子轨迹可观测） |
 | 并行扇出 Fan-out、层级编排 / Handoff / Critic、A2A | 未实现（见 `tech-design/subagent.md` L2–L4） |
 | 人工确认 / 权限审批门、沙箱代码执行 | 未实现（仅有 MCP 工具白名单与只读约束） |
-| Trace 持久化、OpenTelemetry OTLP 导出 | 未实现（轨迹仅存在于当前浏览器内存与前端重放） |
+| Trace 持久化、OpenTelemetry OTLP 导出 | 未实现（轨迹仅存在于当前浏览器内存与前端重放；会话列表切换仅恢复左侧对话卡片，右侧显示无轨迹存档，见 `tech-design/session-list.md`） |
 
 > 备注：`agent:child` / `subagent` 为 L1 子 Agent 实际产出的类别；`NAMES` / `KIND_CODE` 中保留的 `memory`、`skill`、`permission`、`tool:db`、`tool:resume`、`tool:sandbox`、`tool:mail` 等类别码映射仅属样式预留，当前 `run_agent()` 不会产生这些事件。

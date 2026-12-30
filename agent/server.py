@@ -5,7 +5,7 @@ import json
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -246,3 +246,22 @@ async def reset_session(req: ResetRequest) -> dict[str, Any]:
     """清空指定会话的上下文与轮次汇总；会话不存在时幂等成功。"""
     await session_store.reset(req.session_id)
     return {"ok": True, "session_id": req.session_id}
+
+
+@app.get("/api/sessions")
+async def list_sessions(limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:
+    """按最近更新倒序返回会话摘要列表，供前端选择会话。"""
+    s = get_settings()
+    return {
+        "sessions": session_store.list_summaries(s, limit=limit),
+        **session_store.stats(s),
+    }
+
+
+@app.get("/api/sessions/{session_id}")
+async def get_session(session_id: str) -> dict[str, Any]:
+    """返回单会话逐轮展示记录，供切换会话时重建左侧对话卡片。"""
+    detail = session_store.get_detail(session_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="会话不存在或已过期")
+    return detail

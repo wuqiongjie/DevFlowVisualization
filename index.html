@@ -80,7 +80,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   flex-direction: column;
 }
 .controlbar {
-  order: 2;
+  order: 3;
   flex: 0 0 56px;
   width: 100%;
   display: flex; align-items: center; gap: 16px;
@@ -191,6 +191,55 @@ button:disabled { opacity: .4; cursor: not-allowed; }
   font-size: var(--fs-caption); font-family: var(--font-mono);
   letter-spacing: .06em;
 }
+
+/* 会话列表：底部通栏横向会话带，与左侧聊天窗分离 */
+.session-dock {
+  order: 2; flex: 0 0 auto; width: 100%;
+  background-color: var(--surface);
+  border-top: 1px solid var(--border-strong);
+  box-shadow: inset 0 3px 0 var(--canvas), 0 -4px 12px rgba(0,0,0,.24);
+}
+.session-dock-inner {
+  width: 100%; max-width: 1440px; margin: 0 auto;
+  padding: 8px 20px;
+  display: flex; align-items: stretch; gap: 12px;
+}
+.session-dock-head {
+  flex: 0 0 206px; display: flex; align-items: center; gap: 6px;
+  padding-right: 12px; border-right: 1px solid var(--border);
+}
+.session-list-idx {
+  padding: 1px 5px; background: var(--accent); color: #16181a;
+  font: 700 var(--fs-tag) var(--font-mono); letter-spacing: .08em;
+}
+.session-list-title { font-size: var(--fs-caption); font-weight: 700; color: var(--text); letter-spacing: .06em; white-space: nowrap; }
+.session-list-count { font: 10px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.session-list-btn { margin-left: auto; padding: 2px 7px; font-size: var(--fs-tag); border-color: var(--accent-mid); color: var(--accent); white-space: nowrap; }
+.session-list-body {
+  flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 8px;
+  overflow-x: auto; overflow-y: hidden; padding-bottom: 2px;
+}
+.session-item {
+  flex: 0 0 220px; display: flex; flex-direction: column; justify-content: space-between; gap: 4px;
+  padding: 6px 8px; border: 1px solid var(--border); border-left: 3px solid var(--border-strong);
+  border-radius: var(--r-sm); background: var(--canvas); box-shadow: none;
+  color: var(--text-2); text-align: left; cursor: pointer;
+  font: 400 var(--fs-caption)/1.4 var(--font-sans);
+}
+.session-item:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.session-item.active { border-color: var(--accent-mid); border-left-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.session-item.busy { opacity: .55; cursor: not-allowed; }
+.session-item .si-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.session-item .si-no { flex: 0 0 auto; font: 700 var(--fs-tag) var(--font-mono); color: var(--text-3); }
+.session-item.active .si-no { color: var(--accent); }
+.session-item .si-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.session-item .si-meta { font: 10px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.session-item .si-del {
+  flex: 0 0 auto; padding: 0 4px; border: 0; border-radius: 0; background: transparent;
+  box-shadow: none; color: var(--text-3); font: 700 13px/1 var(--font-mono);
+}
+.session-item .si-del:hover { border: 0; background: var(--danger-soft); color: var(--danger); }
+.session-list-empty { flex: 1; display: flex; align-items: center; padding-left: 8px; color: var(--text-3); font: 400 var(--fs-caption) var(--font-mono); }
 
 .chat-meta {
   flex: 0 0 auto; padding: 10px 14px; border-bottom: 1px solid var(--border);
@@ -515,6 +564,10 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 @media (max-width: 768px) {
   .workspace { grid-template-columns: 1fr; grid-template-rows: 38% minmax(0, 1fr); padding: 12px; gap: 12px; }
   .chat-meta { display: none; }
+  .session-dock-inner { padding: 6px 12px; gap: 8px; }
+  .session-dock-head { flex-basis: 148px; padding-right: 8px; }
+  .session-dock-head .session-list-title { display: none; }
+  .session-item { flex-basis: 180px; }
   .controlbar { padding: 4px 12px 0; gap: 8px; }
   .live { display: none; }
   .metric { padding: 0 8px; }
@@ -567,6 +620,18 @@ button:disabled { opacity: .4; cursor: not-allowed; }
       </div>
     </div>
   </main>
+
+  <section class="session-dock" aria-label="会话列表">
+    <div class="session-dock-inner">
+      <div class="session-dock-head">
+        <span class="session-list-idx">SESS</span>
+        <span class="session-list-title">会话列表</span>
+        <span class="session-list-count" id="sessionListCount">0 / 100</span>
+        <button id="sessionListNewBtn" type="button" class="session-list-btn" title="清空当前会话并开启新会话" disabled>＋ 新会话</button>
+      </div>
+      <div class="session-list-body" id="sessionListBody"></div>
+    </div>
+  </section>
 
   <footer class="controlbar">
     <div class="controls">
@@ -621,6 +686,8 @@ const LIVE_SESSION = {
   id: 'LIVE', label: 'LIVE · 工具调用', task: '多轮对话 + 天气 / MCP 工具调用（DeepSeek）',
   sessionId: loadSavedSessionId(), toneId: 'default', events: [], turns: [], eventsByTurn: []
 };
+let SESSION_LIST = [];
+let SESSION_MAX = 100;
 function renderToneSelect() {
   const sel = $('toneSelect');
   sel.innerHTML = TONE_CATALOG.map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join('');
@@ -640,7 +707,7 @@ const state = {
   livePhase: null, thinkExpanded: true, thinkOpen: {}, stickChat: true,
   turnStartedAt: 0, turnDurationMs: 0, doneLoops: 0,
   turnNo: 1, seqOffset: 0, currentStart: 0, timeOffset: 0, traceScope: 'all',
-  agentReasoning: {}
+  historyNotice: '', agentReasoning: {}
 };
 const MCP_NODES = { 'tool:fs': 1, 'tool:fetch': 1 };
 const $ = id => document.getElementById(id);
@@ -899,6 +966,22 @@ function turnStats(events, loops) {
   };
 }
 
+function historyTurnStats(t) {
+  // 当前会话已归档的事件轨迹优先；历史会话无轨迹存档时按 TurnRecord 摘要还原
+  if (Array.isArray(t.events) && t.events.length) return turnStats(t.events, t.loops);
+  const tools = Array.isArray(t.tools) ? t.tools : [];
+  const subCnt = tools.filter(n => String(n).startsWith('delegate_task')).length;
+  const mcpCnt = tools.filter(n => String(n).startsWith('fs_') || n === 'fetch').length;
+  const toolCnt = tools.length - subCnt - mcpCnt;
+  const usage = t.usage || {};
+  return {
+    loop: t.loops || 1, mcpCnt, toolCnt, subCnt,
+    tokensIn: Number(usage.prompt_tokens || 0),
+    tokensOut: Number(usage.completion_tokens || 0),
+    cost: Number(t.cost_cny ?? t.cost ?? 0)
+  };
+}
+
 function userBubbleHtml(ask, no) {
   return `<div class="msg user"><div class="msg-role">USER INPUT <span class="ac-turn">${fmtTurn(no)}</span> <i></i></div><div class="bubble">${esc(ask)}</div></div>`;
 }
@@ -919,7 +1002,7 @@ function renderChat() {
       thinkHtml: thinkBlock(t.reasoning, String(t.no), state.thinkOpen[t.no] === true),
       contentHtml: content,
       timeStr: fmtDur(Math.round(t.durationMs || 0)),
-      stats: turnStats(t.events || [], t.loops),
+      stats: historyTurnStats(t),
     });
   }
 
@@ -995,11 +1078,13 @@ function updateSend() {
   $('pauseBtn').disabled = state.busy;
   $('replayBtn').disabled = state.busy;
   $('newSessionBtn').disabled = state.busy || !LIVE_SESSION.sessionId;
+  $('sessionListNewBtn').disabled = state.busy || !LIVE_SESSION.sessionId;
   $('toneSelect').disabled = state.busy;
   const ph = state.livePhase && state.livePhase.phase;
   $('chatPlaceholder').textContent = state.busy
     ? (ph === 'mcp_call' ? '正在执行 MCP 工具…' : ph === 'tool_call' ? '正在执行内置工具…' : ph === 'subagent_call' ? '正在委派子 Agent…' : ph === 'generating' ? '正在流式生成回答…' : '模型思考与决策中…')
     : (canSend ? 'Enter 发送 · Shift+Enter 换行' : '输入内容后按 Enter 或点击发送');
+  $('sessionListBody').querySelectorAll('.session-item').forEach(el => el.classList.toggle('busy', state.busy));
 }
 
 function renderFeed() {
@@ -1007,7 +1092,7 @@ function renderFeed() {
   const start = viewStart();
   const items = [];
   for (let i = start; i < state.idx; i++) if (EVENTS[i]) items.push([i, EVENTS[i]]);
-  if (!items.length) { feed.innerHTML = '<div class="empty">等待事件流入…</div>'; return; }
+  if (!items.length) { feed.innerHTML = `<div class="empty">${esc(state.historyNotice || '等待事件流入…')}</div>`; return; }
   feed.innerHTML = items.map(([i, ev]) => {
     const hidden = state.filterNode && ev.node !== state.filterNode;
     const active = ev.active && i === state.idx - 1;
@@ -1225,7 +1310,7 @@ async function sendChat() {
   LIVE_SESSION.eventsByTurn[state.turnNo - 1] = [];
   if (state.traceScope === 'turn') state.idx = state.seqOffset;
   Object.assign(state, {
-    playing: true, filterNode: null, selectedEvent: null, ioExpanded: {},
+    playing: true, filterNode: null, selectedEvent: null, ioExpanded: {}, historyNotice: '',
     busy: true, liveAsk: text, liveAnswer: '', liveReasoning: '', liveError: '', agentReasoning: {},
     livePhase: { phase: 'preparing', round: 1 }, thinkExpanded: true, stickChat: true,
     turnStartedAt: Date.now(), turnDurationMs: 0, doneLoops: 0, doneToneId: '',
@@ -1412,6 +1497,7 @@ async function sendChat() {
     }
     updateSend();
     render();
+    refreshSessionList();
   }
 }
 
@@ -1442,9 +1528,67 @@ function initLive() {
   render();
 }
 
-async function resetSession() {
-  if (state.busy || !LIVE_SESSION.sessionId) return;
-  const sid = LIVE_SESSION.sessionId;
+function renderSessionList() {
+  $('sessionListCount').textContent = SESSION_LIST.length + ' / ' + SESSION_MAX;
+  const box = $('sessionListBody');
+  if (!SESSION_LIST.length) {
+    box.innerHTML = '<div class="session-list-empty">暂无会话 · 发送消息后自动建档</div>';
+    return;
+  }
+  box.innerHTML = SESSION_LIST.map((s, i) => `
+    <div class="session-item ${s.id === LIVE_SESSION.sessionId ? 'active' : ''} ${state.busy ? 'busy' : ''}" data-sid="${esc(s.id)}" role="button" tabindex="0" aria-label="${esc(s.title)}">
+      <div class="si-top">
+        <span class="si-no">${String(i + 1).padStart(2, '0')}</span>
+        <span class="si-title" title="${esc(s.title)}">${esc(s.title)}</span>
+        <button type="button" class="si-del" data-del="${esc(s.id)}" title="删除会话" aria-label="删除会话">×</button>
+      </div>
+      <div class="si-meta">T${String(s.turns || 0).padStart(2, '0')} · ¥${Number(s.cost_cny || 0).toFixed(4)}</div>
+    </div>`).join('');
+}
+
+async function refreshSessionList() {
+  try {
+    const r = await fetch(API_BASE + '/api/sessions?limit=50');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    SESSION_LIST = Array.isArray(d.sessions) ? d.sessions : [];
+    SESSION_MAX = Number(d.max || SESSION_MAX);
+    renderSessionList();
+    return true;
+  } catch (_) {
+    // 服务未启动时保留上一次列表与本地 session_id，不阻断输入
+    return false;
+  }
+}
+
+async function selectSession(sid) {
+  if (state.busy || !sid || sid === LIVE_SESSION.sessionId) return;
+  try {
+    const r = await fetch(API_BASE + '/api/sessions/' + encodeURIComponent(sid));
+    if (!r.ok) { await refreshSessionList(); return; }
+    const d = await r.json();
+    stopTimer();
+    LIVE_SESSION.sessionId = d.id;
+    saveSessionId(d.id);
+    LIVE_SESSION.events = [];
+    LIVE_SESSION.eventsByTurn = [];
+    LIVE_SESSION.turns = (d.turns || []).map(t => ({
+      no: t.turn, ask: t.user, answer: t.answer, reasoning: '', phase: null,
+      durationMs: 0, loops: t.loops, toneId: LIVE_SESSION.toneId, error: '',
+      events: [], tools: t.tools || [],
+      tokensIn: Number((t.usage || {}).prompt_tokens || 0),
+      tokensOut: Number((t.usage || {}).completion_tokens || 0),
+      cost: Number(t.cost_cny || 0)
+    }));
+    state.historyNotice = '历史会话无轨迹存档 · 新提问将重新记录执行流水';
+    initLive();
+    $('chatPlaceholder').textContent = state.historyNotice;
+    renderSessionList();
+  } catch (_) {}
+}
+
+async function deleteSession(sid) {
+  if (state.busy || !sid) return;
   try {
     await fetch(API_BASE + '/api/session/reset', {
       method: 'POST',
@@ -1452,15 +1596,38 @@ async function resetSession() {
       body: JSON.stringify({ session_id: sid })
     });
   } catch (_) {
-    // 服务端可能已重启，本地仍清空会话引用
+    // 服务端可能已重启，本地仍清除会话引用
   }
-  LIVE_SESSION.sessionId = null;
-  saveSessionId(null);
-  LIVE_SESSION.events = [];
-  LIVE_SESSION.turns = [];
-  LIVE_SESSION.eventsByTurn = [];
-  initLive();
+  if (sid === LIVE_SESSION.sessionId) {
+    LIVE_SESSION.sessionId = null;
+    saveSessionId(null);
+    LIVE_SESSION.events = [];
+    LIVE_SESSION.turns = [];
+    LIVE_SESSION.eventsByTurn = [];
+    state.historyNotice = '';
+    initLive();
+  }
+  await refreshSessionList();
 }
+
+async function resetSession() {
+  if (state.busy) return;
+  await deleteSession(LIVE_SESSION.sessionId);
+}
+
+$('sessionListNewBtn').addEventListener('click', resetSession);
+$('sessionListBody').addEventListener('click', async e => {
+  if (state.busy) return;
+  const del = e.target.closest('[data-del]');
+  if (del) { e.stopPropagation(); await deleteSession(del.dataset.del); return; }
+  const item = e.target.closest('.session-item');
+  if (item) await selectSession(item.dataset.sid);
+});
+$('sessionListBody').addEventListener('keydown', async e => {
+  if (state.busy || (e.key !== 'Enter' && e.key !== ' ')) return;
+  const item = e.target.closest('.session-item');
+  if (item && e.target === item) { e.preventDefault(); await selectSession(item.dataset.sid); }
+});
 
 let toneInitialized = false;
 $('toneSelect').addEventListener('change', async e => {
@@ -1508,6 +1675,20 @@ fetch(API_BASE + '/api/health').then(r => r.json()).then(d => {
   if (!d.key_configured) $('chatPlaceholder').textContent = '未配置 DEEPSEEK_API_KEY · 请在 .env 中写入后重新发送';
 }).catch(() => {
   $('chatPlaceholder').textContent = 'Agent 服务未启动 · 运行 python -m uvicorn agent.server:app';
+});
+refreshSessionList().then(ok => {
+  if (!ok) return;
+  const saved = LIVE_SESSION.sessionId;
+  if (!saved) return;
+  if (SESSION_LIST.some(s => s.id === saved)) {
+    LIVE_SESSION.sessionId = null;
+    selectSession(saved);
+  } else {
+    LIVE_SESSION.sessionId = null;
+    saveSessionId(null);
+    $('metaSessionId').textContent = '待分配';
+    renderSessionList();
+  }
 });
 </script>
 </body>

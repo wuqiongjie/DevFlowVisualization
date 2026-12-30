@@ -1,6 +1,6 @@
 # DevFlowVisualization
 
-Agent 执行流程可视化站点 + Python 多轮对话 Agent。左侧会话终端可连续提问，右侧以统一 Span/Event 模型按轮累加展示真实执行流水、时间线与 Span 详情。
+Agent 执行流程可视化站点 + Python 多轮对话 Agent。底部通栏会话列表可选择/新建/删除服务端真实会话并恢复左侧多轮对话卡片；右侧以统一 Span/Event 模型按轮累加展示真实执行流水、时间线与 Span 详情。
 
 当前真实 Agent 为**服务端内存会话的多轮对话 + 天气 / MCP 工具调用 + L1 子 Agent 串行委派**：同一 `session_id` 下每轮请求都会携带此前各轮完整的 `user` / `assistant` 与工具调用闭环，支持指代消解与任务延续；模型可通过 OpenAI 函数调用协议调用内置 `get_weather`（天气实况与未来 3 天预报）、通过 MCP stdio 接入的 Filesystem（只读）与 Fetch 工具，以及元工具 `delegate_task(agent, task)` 将自包含子任务委派给独立上下文、独立系统提示与工具白名单的专职子 Agent，仅回传摘要；执行结束后生成回答，并通过 SSE 流式返回主/子统一执行轨迹、回答与真实 token 用量。会话默认仅存于服务端进程内存，可选开启 SQLite 持久化（`SESSION_PERSISTENCE=enabled`）实现跨重启续接；可选开启按轮裁剪控制上下文长度。
 
@@ -71,7 +71,9 @@ python -m uvicorn agent.server:app --reload
 
 示例输入：「读取 README.md 前 60 行总结启动方式，再查北京天气」。轨迹中委派边界为 `node=agent:child`、`kind=subagent` 的双帧 Span（先 `active=true`，子任务结束后同 `seq` 覆盖终态并附子摘要与费用）；子事件携带 `agentId`（如 `sub-1-doc_reader`）、`agentName`、`parentSeq`、`depth=1`，流水与时间线以工业绿 `SUB` 徽标和 `SUB·角色名` 前缀呈现，`agentId` 为空才写入左侧主回复气泡与主回执卡状态机。`done` 新增 `subagents` 明细，`usage` 与 `cost_cny` 为主 + 子汇总，与前端 Span 累加一致。子 Agent 不可再委派（`depth` 上限 1），未知角色、不可用工具或子模型报错均降级为 `ok=false` 回执，不中断整轮。
 
-会话窗按轮展示多张工业回执卡（`T01 / T02 …` 轮次铭牌）：每张卡状态区只保留顶部标题栏（铭牌 `RUN`/`DONE`/`ERR` + 阶段标题 + 实时计时），状态色严格只有三种（进行中安全黄、成功工业绿、失败警示红）；标题栏下方同卡展示可折叠思考过程（如有）、轻量 Markdown 正文（代码块/表格/列表）与底部 token/费用回执。待机时提供 TOOL / MCP / 组合工具快捷预设；输入区「新会话」按钮清空服务端会话与本地轨迹。右侧执行流水与时间线按轮累加，面板头可切换「全部轮次 / 只看本轮」。
+会话窗按轮展示多张工业回执卡（`T01 / T02 …` 轮次铭牌）：每张卡状态区只保留顶部标题栏（铭牌 `RUN`/`DONE`/`ERR` + 阶段标题 + 实时计时），状态色严格只有三种（进行中安全黄、成功工业绿、失败警示红）；标题栏下方同卡展示可折叠思考过程（如有）、轻量 Markdown 正文（代码块/表格/列表）与底部 token/费用回执。待机时提供 TOOL / MCP / 组合工具快捷预设；输入区「新会话」按钮清空服务端会话与本地轨迹。
+
+会话列表位于底部通栏会话带（独立于左侧聊天窗，横向滚动卡片），按最近更新倒序展示服务端活跃会话，标题由首轮提问派生，附轮数与累计 `¥` 费用；点选后从 `GET /api/sessions/{id}` 恢复左侧多轮对话卡片并续接对应 `session_id`，刷新页面时若 `localStorage` 中的 ID 仍有效亦自动恢复。执行轨迹未做服务端存档，因此切换历史会话时右侧执行流水清空并提示「历史会话无轨迹存档」，新提问重新记录；实现细节见 `tech-design/session-list.md`。右侧执行流水与时间线按轮累加，面板头可切换「全部轮次 / 只看本轮」。
 
 ## 命令行单次调用
 
@@ -125,6 +127,8 @@ CLI 打印工具与 `[SUBAGENT]` 委派记录、回答及模型、圈数、工�
 | `POST /api/chat` | 非流式多轮对话，返回 `answer`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tone_id`、`tools`、`subagents`（`answer` 只含主 Agent 文本） |
 | `POST /api/chat/stream` | SSE 流式多轮对话，事件类型：`span`（按 `seq` upsert，工具与委派边界含执行前 `active=true` 与完成后替换两帧，子事件附 `agentId / parentSeq / depth / agentName`）、`phase`（`thinking` / `reasoning` / `generating` / `tool_planning` / `mcp_call` / `tool_call` / `subagent_call`，含 `round` 及工具/委派元信息）、`delta`、`reasoning`、`reset`、`done`（含 `tone_id`、`subagents` 与主+子合计 `usage / cost_cny`）、`error` |
 | `POST /api/session/reset` | 清空指定会话的历史与轮次汇总，请求体 `{"session_id": "..."}`，不存在时幂等成功 |
+| `GET /api/sessions?limit=50` | 按最近更新倒序返回活跃会话摘要（`id / title / turns / cost_cny / tokens_in / tokens_out / created_at / updated_at / busy`）与 `sessions` 活跃统计 |
+| `GET /api/sessions/{session_id}` | 返回单会话摘要与逐轮展示记录（不含 `messages` 与工具载荷），供切换会话重建左侧卡片；未知 ID 返回 404 |
 
 请求体为 `{"message": "你的问题", "session_id": "可选", "tone_id": "可选"}`：不传 `session_id` 时服务端新建会话，`done` 事件回传 `session_id`、`turn` 与 `tone_id` 供下一轮续接与状态校正；语气由 `agent/presets.py` 静态预置，仅在主 Agent 请求工作副本前置注入 `system`，不写入会话历史（配置层，非长期记忆，见 `tech-design/tone-presets.md`）。仅成功产出最终回答后提交本轮历史，API 错误或客户端断开均回滚。`.env` 在每次请求时读取，保存后无需重启服务即可生效（`SESSION_PERSISTENCE` 与 `SESSION_DB_PATH` 除外，改动后需重启）。开启持久化时，前端将 `session_id` 保存在浏览器 `localStorage`，刷新页面或重启服务后仍可续接同一会话。
 
