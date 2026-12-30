@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from agent import server
 from agent.config import Settings, get_settings
+from agent.deepseek import DeepSeekError
 from agent.runner import run_agent
 from agent.trace import make_event
 
@@ -87,6 +88,44 @@ class RunnerMultiTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m["role"] for m in msgs], ["user", "assistant", "tool", "assistant"])
         self.assertEqual(msgs[1]["tool_calls"][0]["id"], msgs[2]["tool_call_id"])
         self.assertEqual(msgs[-1]["content"], "今天晴")
+
+    async def test_deepseek_error_skips_commit_without_keyerror(self):
+        async def fake_stream(_self, messages, tools=None):
+            raise DeepSeekError("上游模型超时")
+            if False:
+                yield {}
+
+        events = {}
+        with patch("agent.runner.DeepSeekClient.stream_chat", fake_stream):
+            async for kind, data in run_agent("本轮问题"):
+                events.setdefault(kind, []).append(data)
+
+        self.assertEqual(len(events["error"]), 1)
+        self.assertEqual(events["error"][0]["message"], "上游模型超时")
+        self.assertNotIn("commit", events)
+        self.assertNotIn("done", events)
+        spans = {d["seq"]: d["event"] for d in events["span"]}
+        self.assertTrue(any(e["node"] == "llm" and e.get("error") for e in spans.values()))
+
+    async def test_tool_round_limit_skips_commit(self):
+        async def fake_stream(_self, messages, tools=None):
+            yield {"type": "tool_calls", "calls": [{
+                "id": "call_1", "name": "get_weather", "arguments": {"city": "北京"},
+            }], "usage": {"prompt_tokens": 10, "completion_tokens": 5}, "model": "fake"}
+
+        async def fake_tool(_name, _args, _settings):
+            return {"ok": True, "result": "晴"}
+
+        events = {}
+        with patch("agent.runner.MAX_TOOL_ROUNDS", 2), \
+             patch("agent.runner.DeepSeekClient.stream_chat", fake_stream), \
+             patch("agent.runner.call_tool", fake_tool):
+            async for kind, data in run_agent("北京天气"):
+                events.setdefault(kind, []).append(data)
+
+        self.assertIn("已达到最多 2 轮工具调用上限", events["error"][0]["message"])
+        self.assertNotIn("commit", events)
+        self.assertNotIn("done", events)
 
 
 def _fake_runner(message, mcp=None, *, history=None, turn=1, context_meta=None):

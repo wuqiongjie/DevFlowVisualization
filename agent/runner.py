@@ -345,14 +345,13 @@ async def _execute_loop(
             yield ("span", {"seq": seq_llm, "event": llm_event(
                 seq_llm, round_no, off_llm, ctx.elapsed() - off_llm, error_desc=str(exc),
             )})
-            if is_child:
-                yield ("loop_result", {
-                    "answer": "", "usage": total_usage, "cost_cny": round(total_cost, 6),
-                    "model": model, "loops": round_no, "tools": tool_names,
-                    "messages": messages, "error": str(exc),
-                })
-                return
-            yield ("error", {"message": str(exc)})
+            yield ("loop_result", {
+                "answer": "", "usage": total_usage, "cost_cny": round(total_cost, 6),
+                "model": model, "loops": round_no, "tools": tool_names,
+                "messages": messages, "error": str(exc),
+            })
+            if not is_child:
+                yield ("error", {"message": str(exc)})
             return
 
         usage = round_usage or usage
@@ -616,13 +615,12 @@ async def _execute_loop(
 
     # 兜底：达到工具轮数上限仍未产出最终回答
     limit_msg = f"已达到最多 {max_rounds} 轮工具调用上限，请简化问题后重试。"
-    if is_child:
-        yield ("loop_result", {
-            "answer": "", "usage": total_usage, "cost_cny": round(total_cost, 6),
-            "model": model, "loops": last_round, "tools": tool_names,
-            "messages": messages, "error": limit_msg,
-        })
-    else:
+    yield ("loop_result", {
+        "answer": "", "usage": total_usage, "cost_cny": round(total_cost, 6),
+        "model": model, "loops": last_round, "tools": tool_names,
+        "messages": messages, "error": limit_msg,
+    })
+    if not is_child:
         yield ("error", {"message": limit_msg})
 
 
@@ -659,7 +657,7 @@ async def run_agent(
             yield kind, data
 
     if loop_result.get("error"):
-        # 主循环错误已通过 ("error", ...) 向外发出，不提交历史
+        # 主/子循环均以带 error 的 loop_result 交回错误汇总，不提交历史
         return
 
     main_usage = loop_result.get("usage") or {}
