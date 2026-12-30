@@ -56,13 +56,14 @@
   → 写入 sessionId 与 localStorage → state.historyNotice = '历史会话无轨迹存档 · 新提问将重新记录执行流水'
   → initLive() 渲染 → 下一轮 sendChat() 自动携带 session_id
 
-新建/删除：POST /api/session/reset → 若命中当前会话则清空本地卡片与轨迹并 initLive() → 刷新列表
+新建（resetSession）：不调后端删除接口 → 本地 sessionId 置空并 saveSessionId(null) → 清空本地卡片与轨迹并 initLive() → 刷新列表选中态（原会话保留在服务端与 SQLite，下次发消息由服务端分配新 ID）
+删除（deleteSession）：POST /api/session/reset → 若命中当前会话则清空本地卡片与轨迹并 initLive() → 刷新列表
 对话完成：sendChat() finally 中刷新列表，标题随首轮提问自动出现
 ```
 
 - 左侧历史卡片统计回执通过 `historyTurnStats()` 还原：`TurnRecord.tools` 区分 `delegate_task` / `fs_*`+`fetch` / 内置工具，token 与费用取自 `usage` / `cost_cny`；当前会话已归档事件存在时仍优先用 `turnStats(events, loops)` 精确统计。
 - 右侧执行流水空态显示 `state.historyNotice`，时间线与 Span 详情保持各自空态；发送新消息时清空提示并重新开始记录。
-- 切换语气仍沿用既有语义：调用 `resetSession()` 删除当前会话并刷新列表，避免同一会话内语气混杂。
+- 切换语气：调用 `resetSession()` 保留旧会话并另开新会话（清空本地引用与轨迹），既避免同一会话内语气混杂，也不再误删历史会话；显式删除统一由会话卡片的 `×` 按钮调用 `deleteSession(sid)` 完成。
 
 ## 5. 兼容性与风险
 
@@ -71,7 +72,7 @@
 | 列表接口失败被误判为会话失效 | `refreshSessionList()` 返回布尔值，启动恢复仅在成功时清除失效 ID |
 | 标题来自用户输入导致 XSS | 前端统一经 `esc()` 转义后再插入 `innerHTML` |
 | 内存模式下服务重启导致列表为空 | 与现有内存会话语义一致；需跨重启保留列表时开启 `SESSION_PERSISTENCE=enabled` |
-| 长会话列表与 TTL/LRU 回收 | `limit` 上限 200，默认 50；`sweep()` 在 `prepare()` 与列表查询入口惰性执行，过期会话自动从列表消失 |
+| 长会话列表与 TTL/LRU 回收 | 列表 `limit` 上限 200、默认 50（仅限制返回条数）；会话存活上限由 `MAX_SESSIONS`（默认 100，最小 1）控制，超出后按 `updated_at` 最旧优先（最久未提交新对话，非最近最少查看）LRU 淘汰；空闲超时由 `SESSION_TTL_MINUTES`（默认 30 分钟）控制。`sweep()` 在启动 `open()`、`prepare()` 与 `GET /api/sessions` 列表查询时惰性执行，跳过持锁执行中的会话，并同步物理删除 SQLite 对应行（详见 `README.md`「会话回收阈值」与 `tech-design/session-persistence.md` §4.4） |
 | 历史轨迹不可回看 | UI 明确标注「历史会话无轨迹存档」；如需完整回看，后续另起 Trace 持久化方案，不覆盖本方案 |
 
 ## 6. 测试与验收

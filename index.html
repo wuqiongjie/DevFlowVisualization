@@ -596,7 +596,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
           <span class="tone-desc" id="toneDesc">不注入语气指令，保持默认回答</span>
         </div>
         <textarea id="chatInput" class="chat-input-box" rows="2" placeholder="&gt; 输入消息，与 Agent 多轮对话…" aria-label="输入消息"></textarea>
-        <div class="chat-input-bar"><span class="chat-placeholder" id="chatPlaceholder">输入内容后按 Enter 或点击发送</span><div class="chat-input-actions"><button id="newSessionBtn" type="button" title="清空当前会话上下文" disabled>新会话</button><button id="sendBtn" type="button" disabled>发送</button></div></div>
+        <div class="chat-input-bar"><span class="chat-placeholder" id="chatPlaceholder">输入内容后按 Enter 或点击发送</span><div class="chat-input-actions"><button id="newSessionBtn" type="button" title="保留当前会话并开启新会话" disabled>新会话</button><button id="sendBtn" type="button" disabled>发送</button></div></div>
       </div>
     </section>
 
@@ -627,7 +627,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
         <span class="session-list-idx">SESS</span>
         <span class="session-list-title">会话列表</span>
         <span class="session-list-count" id="sessionListCount">0 / 100</span>
-        <button id="sessionListNewBtn" type="button" class="session-list-btn" title="清空当前会话并开启新会话" disabled>＋ 新会话</button>
+        <button id="sessionListNewBtn" type="button" class="session-list-btn" title="保留当前会话并开启新会话" disabled>＋ 新会话</button>
       </div>
       <div class="session-list-body" id="sessionListBody"></div>
     </div>
@@ -1610,9 +1610,19 @@ async function deleteSession(sid) {
   await refreshSessionList();
 }
 
-async function resetSession() {
+function resetSession() {
   if (state.busy) return;
-  await deleteSession(LIVE_SESSION.sessionId);
+  // 保留服务端旧会话（内存与 SQLite 均不删除），仅清除本地引用并开启新会话；
+  // 下次 sendChat() 不携带 session_id，由服务端分配新 ID 并在 commit 时落库。
+  LIVE_SESSION.sessionId = null;
+  saveSessionId(null);
+  LIVE_SESSION.events = [];
+  LIVE_SESSION.turns = [];
+  LIVE_SESSION.eventsByTurn = [];
+  state.historyNotice = '';
+  initLive();
+  renderSessionList();
+  $('chatPlaceholder').textContent = '已开启新会话 · 原会话已保留在会话列表中';
 }
 
 $('sessionListNewBtn').addEventListener('click', resetSession);
@@ -1630,16 +1640,15 @@ $('sessionListBody').addEventListener('keydown', async e => {
 });
 
 let toneInitialized = false;
-$('toneSelect').addEventListener('change', async e => {
+$('toneSelect').addEventListener('change', e => {
   if (state.busy) { e.target.value = LIVE_SESSION.toneId; return; }
   const next = e.target.value;
   if (next === LIVE_SESSION.toneId) return;
   toneInitialized = true;
   LIVE_SESSION.toneId = next;
-  if (LIVE_SESSION.sessionId) await resetSession();
-  else initLive();
+  resetSession();
   renderToneSelect();
-  $('chatPlaceholder').textContent = '已切换语气：' + toneLabel(next) + ' · 会话已重置';
+  $('chatPlaceholder').textContent = '已切换语气：' + toneLabel(next) + ' · 已开启新会话';
 });
 
 $('scopeBtn').addEventListener('click', () => {

@@ -66,7 +66,7 @@
 2. **事务语义**：`prepare()` 取按 `session_id` 的 `asyncio.Lock` 并返回只读历史快照，不提前写入本轮 `user`；仅 `run_agent` 产出内部 `commit` 后由 `commit()` 原子覆盖消息序列并登记轮次；API 错误、轮数超限或 SSE 客户端断开均回滚释放锁，不污染历史。
 3. **按轮裁剪（可选）**：`SESSION_TRIM_ENABLED` 默认 `disabled` 保留全量历史并在 Context Span 的 `OUTPUT` 给出裁剪预览；设为 `enabled` 后按 `MAX_HISTORY_TURNS=10` 与 `MAX_HISTORY_CHARS=48000` 从旧到新整轮淘汰（不拆开 `tool_calls` 与 `tool`），单轮自身超限时先对 `tool` 结果做 JSON 字段级截断，再按 `tool → assistant → user` 压缩长文本；至少保留最新一轮。
 4. **区间一致性**：`commit()` 按 `Prepared.trim_start` 与 `kept_turns` 丢弃淘汰轮并平移保留轮的 `[start, end)`，轮号按 `上一轮 turn + 1` 递增，避免裁剪后下标漂移或轮号重复。
-5. **生命周期**：`prepare()` 时惰性执行空闲 TTL（`SESSION_TTL_MINUTES=30`）与 LRU 上限（`MAX_SESSIONS=100`）回收，跳过进行中的会话；`/api/session/reset` 幂等清空。
+5. **生命周期与回收阈值**：`sweep()` 无后台定时器，在启动 `open()` 加载后、`prepare()` 开头及 `GET /api/sessions` 列表查询时惰性执行：先按 `SESSION_TTL_MINUTES`（默认 `30` 分钟，最小 `1`）清理 `now - updated_at > ttl` 的空闲会话，再当活跃会话总数严格大于 `MAX_SESSIONS`（默认 `100`，最小 `1`）时按 `updated_at` 最旧优先（LRU，指最久未提交新对话而非最近最少查看，切换查看不刷新 `updated_at`）逐条淘汰至 `<= MAX_SESSIONS`；全程跳过持锁执行中的会话（极端情况下未锁定会话不足时允许本轮暂时超限）。回收同时调用 `store.delete_many()` 物理删除 SQLite 对应行；`/api/session/reset` 幂等手动删除，前端「新会话」按钮不触发上述删除。
 6. **L1 会话持久化（可选）**：`SESSION_PERSISTENCE=enabled` 时通过 `agent/store.py` 以 SQLite（Python 标准库 `sqlite3`，WAL 模式）镜像落盘，默认路径 `.data/sessions.db`（`SESSION_DB_PATH` 可覆盖，`.data/` 已忽略）。启动时全量加载未过期会话，`commit()` 在会话锁内先写库成功后替换内存，`reset` / `sweep` 同步删库；单行 JSON 损坏跳过并告警，未知 `session_id` 按新会话处理。前端将 `session_id` 存入 `localStorage` 并在「新会话」时清除，`/api/health.sessions` 展示 `persistence` 与数据库文件名；`/api/chat`、`/api/chat/stream` 与 SSE 事件契约不变（详见 `tech-design/session-persistence.md`）。
 
 ## 5. 统一轨迹与费用计量（`agent/trace.py`）
@@ -82,7 +82,7 @@
    - 启动或点选会话时调用 `GET /api/sessions/{id}`，用 `TurnRecord` 重建左侧多轮回执卡并写入 `localStorage` 的 `session_id`，后续提问自动续接；刷新后本地失效 ID 在列表拉取成功时清除，拉取失败时保留。
    - 选项一范围：右侧执行流水 / 时间线 / Span 详情不做服务端存档，切换或恢复历史会话时清空轨迹并显示「历史会话无轨迹存档 · 新提问将重新记录执行流水」；详见 `tech-design/session-list.md`。
 2. **左侧会话终端**
-   - 真实输入：Enter 发送、Shift+Enter 换行；有内容时启用「发送」按钮；待机占位提供 4 个快捷预设（TOOL / MCP / MCP+TOOL / SUBAGENT），点击填入输入框；「新会话」按钮调用 `/api/session/reset` 并清空本地轨迹。
+   - 真实输入：Enter 发送、Shift+Enter 换行；有内容时启用「发送」按钮；待机占位提供 4 个快捷预设（TOOL / MCP / MCP+TOOL / SUBAGENT），点击填入输入框；「新会话」按钮保留服务端旧会话（不调用 `/api/session/reset`），仅清除本地 `session_id` 与轨迹另开新会话；删除会话由列表卡片 `×` 按钮调用 `/api/session/reset` 触发。
    - 多轮工业回执卡列表：每轮由 USER INPUT 气泡 + Agent 卡片组成，附 `T01 / T02 …` 轮次铭牌；状态色仅三种（进行中安全黄 / 成功工业绿 / 失败警示红），顶部状态栏含 `RUN`/`DONE`/`ERR` 铭牌、阶段标题与实时计时（`subagent_call` 显示「委派子 Agent」）；下方依次为可折叠思考过程（已归档轮默认折叠）、轻量 Markdown 回答区（标题、粗体、行内代码、代码围栏、列表、表格、链接，带流式光标）与底部 `LOOP / MCP / TOOL / SUB / TOK / ¥费用` 统计回执；子 `delta / reasoning / phase` 按 `agentId` 隔离，不进入主气泡。
 3. **执行流水（按轮累加）**：工单日志行（两位序号 + 方形状态灯 + 时间戳 + 冲压类别徽章 + 标题/轮次/圈数 + 耗时），偶数行交替底色；每轮服务端 `seq` 映射到全局连续下标并附 `T0N` 轮次标记；委派边界使用工业绿 `SUB` 徽章，子事件附 `SUB·角色名` 与 12px 缩进；点击按组件筛选并显示「仅显示：×」清除铭牌；支持键盘 Enter/Space。
 4. **时间线（按轮累加）**：顶部刻度尺 + 凹槽轨道 + 25% 刻度竖线 + 实心金属色条（LLM 黄 / 工具钢蓝 / 委派与记忆技能绿 / 权限灰白），跨轮累加时间偏移保证单调连续，子事件以 `SUB·角色名` 前缀标识；点击联动筛选与详情；面板头可切换「全部轮次 / 只看本轮」。
@@ -107,7 +107,7 @@
 
 1. **预设表与解析**：6 项人工预置语气（`default` / `concise` / `formal` / `friendly` / `skeptical` / `industrial`），每项含 `id / label / desc / system`；`system` 统一附「只调整语言表达风格，不改变事实准确性、工具调用规则、安全约束与输出结构」边界声明。空值与未知 `tone_id` 回退 `DEFAULT_TONE_ID`（默认 `default`，不注入 `system`），不报 4xx。
 2. **注入与持久化分离**：`run_agent()` 按当前 `tone_id` 在主 Agent 请求工作副本前置注入 `system`，`commit` 前剥离；`SessionStore.messages` 与 `TurnRecord` 区间不含 `system`，因此按轮裁剪淘汰第 1 轮时不会丢失语气约束。Context Span 的 `payload.input.messages` 与真实请求体逐项一致，并标注语气标签。
-3. **作用边界与切换语义**：仅影响主 Agent，子 Agent 保持独立 `system` 与摘要格式；前端从 `/api/health.tones` 拉取预设渲染选择器，切换语气时自动 reset 会话并清空本地轨迹，回复卡显示 `TONE` 铭牌。`agent/__main__.py` 支持 `--tone`。
+3. **作用边界与切换语义**：仅影响主 Agent，子 Agent 保持独立 `system` 与摘要格式；前端从 `/api/health.tones` 拉取预设渲染选择器，切换语气时保留旧会话、另开新会话并清空本地轨迹，回复卡显示 `TONE` 铭牌。`agent/__main__.py` 支持 `--tone`。
 4. **概念归属**：属提示词预设 / 系统指令配置（配置层），非长期记忆；详见 `tech-design/tone-presets.md`。
 
 ---

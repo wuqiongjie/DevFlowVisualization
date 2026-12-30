@@ -71,9 +71,9 @@ python -m uvicorn agent.server:app --reload
 
 示例输入：「读取 README.md 前 60 行总结启动方式，再查北京天气」。轨迹中委派边界为 `node=agent:child`、`kind=subagent` 的双帧 Span（先 `active=true`，子任务结束后同 `seq` 覆盖终态并附子摘要与费用）；子事件携带 `agentId`（如 `sub-1-doc_reader`）、`agentName`、`parentSeq`、`depth=1`，流水与时间线以工业绿 `SUB` 徽标和 `SUB·角色名` 前缀呈现，`agentId` 为空才写入左侧主回复气泡与主回执卡状态机。`done` 新增 `subagents` 明细，`usage` 与 `cost_cny` 为主 + 子汇总，与前端 Span 累加一致。子 Agent 不可再委派（`depth` 上限 1），未知角色、不可用工具或子模型报错均降级为 `ok=false` 回执，不中断整轮。
 
-会话窗按轮展示多张工业回执卡（`T01 / T02 …` 轮次铭牌）：每张卡状态区只保留顶部标题栏（铭牌 `RUN`/`DONE`/`ERR` + 阶段标题 + 实时计时），状态色严格只有三种（进行中安全黄、成功工业绿、失败警示红）；标题栏下方同卡展示可折叠思考过程（如有）、轻量 Markdown 正文（代码块/表格/列表）与底部 token/费用回执。待机时提供 TOOL / MCP / 组合工具快捷预设；输入区「新会话」按钮清空服务端会话与本地轨迹。
+会话窗按轮展示多张工业回执卡（`T01 / T02 …` 轮次铭牌）：每张卡状态区只保留顶部标题栏（铭牌 `RUN`/`DONE`/`ERR` + 阶段标题 + 实时计时），状态色严格只有三种（进行中安全黄、成功工业绿、失败警示红）；标题栏下方同卡展示可折叠思考过程（如有）、轻量 Markdown 正文（代码块/表格/列表）与底部 token/费用回执。待机时提供 TOOL / MCP / 组合工具快捷预设；输入区「新会话」按钮保留服务端旧会话，仅清空本地 `session_id` 与轨迹另开新会话（下次发送时由服务端分配新 ID）。
 
-会话列表位于底部通栏会话带（独立于左侧聊天窗，横向滚动卡片），按最近更新倒序展示服务端活跃会话，标题由首轮提问派生，附轮数与累计 `¥` 费用；点选后从 `GET /api/sessions/{id}` 恢复左侧多轮对话卡片并续接对应 `session_id`，刷新页面时若 `localStorage` 中的 ID 仍有效亦自动恢复。执行轨迹未做服务端存档，因此切换历史会话时右侧执行流水清空并提示「历史会话无轨迹存档」，新提问重新记录；实现细节见 `tech-design/session-list.md`。右侧执行流水与时间线按轮累加，面板头可切换「全部轮次 / 只看本轮」。
+会话列表位于底部通栏会话带（独立于左侧聊天窗，横向滚动卡片），按最近更新倒序展示服务端活跃会话，标题由首轮提问派生，附轮数与累计 `¥` 费用；点选后从 `GET /api/sessions/{id}` 恢复左侧多轮对话卡片并续接对应 `session_id`，刷新页面时若 `localStorage` 中的 ID 仍有效亦自动恢复。执行轨迹未做服务端存档，因此切换历史会话时右侧执行流水清空并提示「历史会话无轨迹存档」，新提问重新记录；「＋ 新会话」仅另开新会话、保留旧会话，删除会话需点击卡片上的 `×`（调用 `POST /api/session/reset`），切换角色语气同样保留旧会话并另开新会话；实现细节见 `tech-design/session-list.md`。右侧执行流水与时间线按轮累加，面板头可切换「全部轮次 / 只看本轮」。
 
 ## 命令行单次调用
 
@@ -97,8 +97,8 @@ CLI 打印工具与 `[SUBAGENT]` 委派记录、回答及模型、圈数、工�
 | `DEEPSEEK_REASONING_EFFORT` | `low` | 思考强度，仅思考模式开启时生效 |
 | `WEATHER_TIMEOUT` | `10` | 天气查询单次 HTTP 超时（秒） |
 | `MCP_FS_ALLOWED_DIR` | 项目根目录 | MCP Filesystem 允许访问的根目录（留空或不填则取项目根目录） |
-| `SESSION_TTL_MINUTES` | `30` | 会话空闲回收时间（分钟） |
-| `MAX_SESSIONS` | `100` | 内存会话数量上限（LRU 淘汰） |
+| `SESSION_TTL_MINUTES` | `30` | 会话空闲超时（分钟，最小按 `1` 计）；超过该时长未提交新对话的会话在 `sweep()` 中被回收并同步删库 |
+| `MAX_SESSIONS` | `100` | 服务端活跃会话总数上限（最小按 `1` 计）；超出后按 `updated_at` 最旧优先做 LRU 整会话淘汰并同步删库 |
 | `MAX_HISTORY_TURNS` | `10` | 启用裁剪时最多保留的历史轮数 |
 | `MAX_HISTORY_CHARS` | `48000` | 启用裁剪时历史消息的字符预算 |
 | `SESSION_TRIM_ENABLED` | `disabled` | 设为 `enabled` 开启按轮裁剪；关闭时保留全量历史，Context Span 的 `OUTPUT` 仍给出裁剪预览 |
@@ -107,6 +107,18 @@ CLI 打印工具与 `[SUBAGENT]` 委派记录、回答及模型、圈数、工�
 | `DEFAULT_TONE_ID` | `default` | 默认角色语气预设（配置层）：`default` 不注入 `system`；可选 `concise` / `formal` / `friendly` / `skeptical` / `industrial` |
 | `HOST` / `PORT` | `127.0.0.1` / `8000` | 服务监听地址与端口 |
 | `DEEPSEEK_PRICE_*` | `deepseek-flash` 峰谷价 | 人民币 / 百万 token 单价，可按账号协议价覆盖 |
+
+### 会话回收阈值（`SESSION_TTL_MINUTES` 与 `MAX_SESSIONS` / LRU）
+
+`SessionStore.sweep()` 负责回收会话，规则与 `agent/session.py` 实现一致：
+
+- **两个阈值的口径**：二者限制的都是**服务端内存中同时保留的活跃会话对象**（`SessionStore._sessions`），与单会话历史轮数无关。`MAX_HISTORY_TURNS`（默认 `10`）/ `MAX_HISTORY_CHARS`（默认 `48000`）只控制单会话上下文裁剪，不会删除会话或删除 SQLite 行。
+- **触发时机（惰性执行，无后台定时器）**：`sweep()` 只发生在三处——① 服务启动 `SessionStore.open()` 从 SQLite 加载后；② 每次发消息进入 `prepare()` 时；③ 每次请求 `GET /api/sessions` 列表时（前端刷新页面与每轮对话结束都会调用）。因此超时后若没有任何请求，回收会推迟到下一次触发点。
+- **执行顺序与跳过规则**：每次 `sweep()` 先做 TTL 超时清理，再做 `MAX_SESSIONS` 超限淘汰；**正在执行事务（持有会话锁）的会话一律跳过**。
+- **TTL 超时判定**：`now - session.updated_at > SESSION_TTL_MINUTES × 60`。`updated_at` 只在每轮对话成功 `commit()` 时刷新，点击切换或查看历史会话不刷新它。
+- **LRU 淘汰判定**：当活跃会话数**严格大于** `MAX_SESSIONS`（等于上限不淘汰）时，在未锁定的会话中反复挑出 `updated_at` 最小（最久未更新对话）的一个移除，直到总数降回 `<= MAX_SESSIONS`。这里的「LRU」准确说是**最久未对话更新（Least Recently Updated）**，而非最近最少查看；若未锁定会话已全部清空仍超限（例如大量会话同时锁定执行中），本轮允许暂时超出上限，留待下次 `sweep()` 收敛。
+- **对 SQLite 与前端的影响**：淘汰会调用 `store.delete_many()` **同步物理删除 SQLite 对应行**，开启持久化后也无法跨重启找回。若被淘汰的会话是当前选中的会话，前端继续发送时 `prepare()` 查不到旧 `session_id` 会自动分配新 ID 作为新会话开启（原上下文不再延续）。两个阈值均在代码中钳制最小值为 `1`（填 `0` 或负数按 `1` 处理）；`get_settings()` 不做缓存，修改 `.env` 后下一次 `sweep()` 即按新阈值生效（进程启动环境已显式设置同名变量时优先于 `.env`）。
+- **与列表条数、新会话的关系**：`GET /api/sessions?limit=50` 默认只返回最近更新的前 `50` 条，即使活跃会话已达 `100` 条未触发 LRU，底部会话带也仅展示前 `50` 条（`limit` 最大 `200`），不要把列表显示条数误认为 `MAX_SESSIONS`。此外「＋ 新会话」按钮点击后只在本地开启草稿态，尚未计入 `MAX_SESSIONS`；首次发送消息进入 `prepare()` 建档后才占用一个会话名额。由于新建会话不再删除旧会话，连续另开新会话会使活跃数累积并更容易触及这两个阈值；如需长期留存旧会话，可调大 `MAX_SESSIONS` 和 `SESSION_TTL_MINUTES` 并开启 `SESSION_PERSISTENCE=enabled`（仍未被淘汰才持久保留）。
 
 ## HTTP 接口
 

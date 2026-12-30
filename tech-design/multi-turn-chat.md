@@ -92,7 +92,7 @@ class Session:
 | `commit(session_id, messages, turn_summary)` | 用本轮工作副本整体覆盖 `session.messages`，追加 `TurnRecord`，更新 `updated_at` 与 `version`，释放锁。 |
 | `rollback(session_id)` | 丢弃本轮变更，释放锁；会话保留此前历史。 |
 | `reset(session_id)` | 删除会话及其锁（若不存在则幂等返回成功）。 |
-| `sweep()` | 清理空闲超过 `SESSION_TTL_MINUTES` 的会话，再按 `updated_at` LRU 淘汰至 `MAX_SESSIONS` 以内。 |
+| `sweep()` | 跳过持锁会话，先清理空闲超过 `SESSION_TTL_MINUTES` 的会话，再在总数严格大于 `MAX_SESSIONS` 时按 `updated_at` 最旧优先淘汰至 `MAX_SESSIONS` 以内（同步删库）。 |
 
 **关键决策：失败不污染历史。** 只有 `run_agent` 完整产出最终回答并发出 `commit` 才写入；API 错误、密钥缺失、工具轮数超限、客户端 `AbortError` 一律 `rollback`。这样用户重试不会在历史中留下孤立 `user` 或半闭环的 `assistant.tool_calls`。
 
@@ -100,13 +100,13 @@ class Session:
 
 - SSE 长连接期间锁持续持有，直至 `done` / `error` / 生成器被取消；`server.py` 用 `try ... finally` 兜底释放，避免客户端断开导致死锁。
 - 同一 `session_id` 的并发请求按到达顺序排队；前端在 `state.busy` 时禁用发送按钮，构成第一层保护。
-- `sweep()` 在每次 `prepare()` 入口调用（惰性清理，无需后台定时任务）；FastAPI `lifespan` 退出时调用 `store.clear()`。
+- `sweep()` 在启动 `open()` 加载后、每次 `prepare()` 入口与 `GET /api/sessions`（`list_summaries(settings)`）调用（惰性清理，无后台定时任务，详见 `tech-design/session-persistence.md` §4.4 与 `README.md`「会话回收阈值」）；FastAPI `lifespan` 退出时调用 `session_store.close()` 释放内存与连接、保留库文件。
 - 配置项（写入 `.env.example` 与 `config.py`）：
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `SESSION_TTL_MINUTES` | `30` | 会话空闲超时（分钟） |
-| `MAX_SESSIONS` | `100` | 内存中最多同时保留的会话数 |
+| `SESSION_TTL_MINUTES` | `30` | 会话空闲超时（分钟，最小 `1`），按最后一次对话 `commit()` 的 `updated_at` 计算 |
+| `MAX_SESSIONS` | `100` | 服务端活跃会话总数上限（最小 `1`，非单会话轮数上限）；严格大于才触发 LRU，按最久未对话更新淘汰并同步删 SQLite 行 |
 | `MAX_HISTORY_TURNS` | `10` | 单会话最多回溯的历史轮数 |
 | `MAX_HISTORY_CHARS` | `48000` | 历史消息 `content` 累计字符预算（粗控 token 成本） |
 

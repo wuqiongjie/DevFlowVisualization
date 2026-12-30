@@ -136,8 +136,15 @@ assert.deepEqual(resets, ['sid-A'], '删除应调用 /api/session/reset');
 assert.ok(!els.get('sessionListBody').innerHTML.includes('北京今天天气如何？'), '删除后列表应移除该会话');
 
 await vm.runInContext('resetSession()', context);
-assert.ok(resets.includes('sid-B'), '新会话应重置当前会话');
-assert.equal(session.sessionId, null, '新会话应清空 session_id');
+assert.deepEqual(resets, ['sid-A'], '新建会话不应调用 /api/session/reset 删除当前会话');
+assert.equal(session.sessionId, null, '新会话应清空当前 session_id');
+assert.equal(localStorage.getItem('devflow.session_id'), null, '新会话应清除 localStorage 中的 session_id');
 assert.equal(session.turns.length, 0, '新会话应清空本地对话卡片');
+assert.ok(els.get('sessionListBody').innerHTML.includes('列出项目根目录文件'), '新会话后旧会话仍保留在列表中');
+assert.ok(!els.get('sessionListBody').innerHTML.includes('session-item active'), '新会话后列表不应高亮旧会话');
+
+await vm.runInContext("deleteSession('sid-B')", context);
+assert.deepEqual(resets, ['sid-A', 'sid-B'], '显式删除旧会话仍调用 /api/session/reset');
+assert.ok(!els.get('sessionListBody').innerHTML.includes('列出项目根目录文件'), '删除后列表应移除该旧会话');
 
 console.log('frontend session list checks passed');

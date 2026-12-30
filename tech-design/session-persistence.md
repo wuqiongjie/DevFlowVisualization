@@ -117,9 +117,25 @@ CREATE INDEX IF NOT EXISTS idx_sessions_updated_at ON sessions(updated_at);
 - `SessionStore.open(db_path)`：建表 → 读取全部行 → 按 `created_at / updated_at / version` 重建 `Session`；加载后调用一次 `sweep(settings)` 清理已过期或超 LRU 的记录，再同步删除库中对应行。
 - `SessionStore.close()`：释放 `_locks` 与 `_sessions`，关闭连接；**不删库、不删行**。
 - `session_store.clear()` 仅保留为测试与内存模式使用；`lifespan` 退出不再调用它。
-- 前端「新会话」调用 `POST /api/session/reset` 删除会话行，并清除 `localStorage` 中的 `session_id`；TTL / LRU 回收同样删除库中行，避免磁盘无限增长。
+- 前端「新会话」按钮（含切换语气触发的新建）仅清除本地 `session_id`（同步清理 `localStorage`）与本地视图，**不调用** `POST /api/session/reset`，旧会话保留在服务端与库中；显式删除由会话卡片 `×` 调用 `POST /api/session/reset` 完成。TTL / LRU 回收会同步删除库中行，避免磁盘与内存无限增长。
 
 启动全量加载的上界由 `MAX_SESSIONS`（默认 100）控制；单会话全量历史受 `MAX_HISTORY_CHARS`（默认 48000）与实际轮次约束，总量可控。若未来放宽上限，可改为按 `session_id` 懒加载。
+
+#### `sweep()` 阈值与 LRU 淘汰精确规则
+
+`sweep(settings)` 为纯惰性回收（无后台定时线程），代码位于 `SessionStore.sweep()`，阈值取自 `settings.session_ttl_minutes` 与 `settings.max_sessions`（`config.py` 中均以 `max(1, ...)` 钳制最小值为 `1`）：
+
+| 维度 | 规则 |
+|---|---|
+| 触发入口 | ① `SessionStore.open()` 启动加载 SQLite 后；② `prepare()` 每次发消息开头（`POST /api/chat`、`/api/chat/stream`）；③ `list_summaries(settings)`（`GET /api/sessions`，前端页面刷新与每轮结束都会请求）。无请求时回收推迟到下一次触发点 |
+| 执行顺序 | 先清理 TTL 超时会话，再处理 `MAX_SESSIONS` 数量上限，最后统一 `store.delete_many(removed_ids)` 同步删库并清理孤儿锁 |
+| TTL 阈值（`SESSION_TTL_MINUTES`，默认 `30` 分钟） | 判定式为 `now - sess.updated_at > ttl * 60`；`updated_at` 仅在 `commit()` 成功时更新，`get_detail()` / 前端切换查看不更新 |
+| LRU 阈值（`MAX_SESSIONS`，默认 `100`） | 当 `len(self._sessions) > max_sessions`（严格大于）时，循环取未锁定会话中 `updated_at` 最小者弹出，直至数量 `<= max_sessions`；排序键是「最近一次对话提交时间」，不是 `created_at` 或「最近点击查看时间」 |
+| 并发锁保护 | TTL 与 LRU 两阶段均通过 `_is_locked(sid)` 跳过正在事务中的会话；若 `idle` 候选为空且仍超 `MAX_SESSIONS`，循环 `break` 提前结束，允许瞬时超出上限，下次 `sweep()` 再收敛 |
+| 删库与续接影响 | 所有被淘汰 ID 进入 `removed_ids` 经 `store.delete_many()` 执行 `DELETE FROM sessions WHERE id = ?` 物理删行；`open()` 启动时若库中存在已过期/超上限记录，也会立即删除。持有被淘汰 `session_id` 的客户端下次发消息时，`prepare()` 判定其不在 `_sessions` 中而分配新 `sid` 另起会话 |
+| 配置生效方式 | `get_settings()` 每次请求重新构建（无缓存），改 `.env` 后下一次 `sweep()` 即生效；进程环境变量优先于 `.env` |
+
+注意区分 `GET /api/sessions?limit=50` 的**展示条数上限**与 `MAX_SESSIONS` 的**存活上限**：前者仅控制接口返回数组长度（默认 50、最大 200），不影响内存与 SQLite 中的会话存活；即使活跃会话数为 100（未触发 LRU），默认拉取也只显示前 50 条。
 
 ## 5. 接口契约
 
@@ -188,14 +204,14 @@ CLI（`agent/__main__.py`）不实例化持久化 `SessionStore`。
 | 损坏的 `messages` JSON 行 | 启动不崩溃，跳过该行并告警，其余会话正常加载 |
 | 未知 `session_id` 请求 | 自动新建会话并在 `done.session_id` 回传新 ID，不返回 404 |
 | 前端刷新页面后继续提问 | `localStorage` 携带原 `session_id`，回复卡从 `T02` 起，历史上下文正确 |
-| 前端「新会话」 | 库记录与 `localStorage` 同步清除，行为回到首轮 |
+| 前端「新会话」 | 旧会话保留在服务端与库中，`localStorage` 清除当前引用回到本地首轮草稿态；下次发送分配新 `sid` 落库 |
 
 ## 8. 风险与缓解
 
 | 风险 | 缓解 |
 |---|---|
 | 对话内容落盘带来隐私与合规顾虑 | 默认 `disabled`；`.data/` 加入 `.gitignore`；TTL 与 LRU 强制同步删库；本地监听 `127.0.0.1` |
-| 每轮全量覆盖 `messages` JSON 带来的写放大 | 本地单用户、单会话上限 100 且受字符预算约束，写入量可控；如后续成为瓶颈，可改为按轮追加的事件日志 |
+| 每轮全量覆盖 `messages` JSON 带来的写放大 | 本地单用户、活跃会话总数上限默认 100（`MAX_SESSIONS`）且单会话历史受字符预算约束，写入量可控；如后续成为瓶颈，可改为按轮追加的事件日志 |
 | 数据库文件损坏或 schema 演进 | `PRAGMA user_version` 标记版本；单行损坏跳过并告警；schema 变更需提供迁移函数 |
 | 多进程 / `--reload` 下并发写冲突 | 明确仅支持单进程；`busy_timeout=1000` 兜底；多 worker 部署须前置改为共享外部存储 |
 | 重启后 `session_id` 在前端丢失 | 通过 `localStorage` 持久化并配合 `done.session_id` 回传校正；未知 ID 优雅降级为新会话 |
