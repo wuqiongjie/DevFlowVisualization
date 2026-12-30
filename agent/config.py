@@ -69,6 +69,12 @@ class Settings:
     session_db_path: str
     # 角色语气预设（配置层）：默认不注入 system，保持向后兼容
     default_tone_id: str
+    # L2 跨会话事实记忆：默认关闭；开启后与 SESSION_PERSISTENCE 独立工作
+    memory_enabled: bool
+    memory_top_k: int
+    memory_max_chars: int
+    memory_max_items: int
+    memory_extract_timeout: float
 
     @property
     def endpoint(self) -> str:
@@ -108,4 +114,10 @@ def get_settings() -> Settings:
             tone_id if (tone_id := os.environ.get("DEFAULT_TONE_ID", DEFAULT_TONE_ID).strip()) in TONE_PRESETS
             else DEFAULT_TONE_ID
         ),
+        memory_enabled=os.environ.get("MEMORY_ENABLED", "disabled").strip().lower()
+        in ("1", "true", "yes", "enabled", "on"),
+        memory_top_k=min(20, max(1, _int("MEMORY_TOP_K", 5))),
+        memory_max_chars=max(200, _int("MEMORY_MAX_CHARS", 2000)),
+        memory_max_items=max(20, _int("MEMORY_MAX_ITEMS", 500)),
+        memory_extract_timeout=_float("MEMORY_EXTRACT_TIMEOUT", 30.0),
     )

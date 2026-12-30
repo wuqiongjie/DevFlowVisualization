@@ -249,10 +249,21 @@ def title_of(session: Session, limit: int = 32) -> str:
 class SessionStore:
     """会话状态所有者：ID 分配、事务、按轮裁剪、并发锁与空闲回收。"""
 
-    def __init__(self, db_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        db_path: str | Path | None = None,
+        *,
+        store: SQLiteStore | None = None,
+        persist_sessions: bool = True,
+    ) -> None:
         self._sessions: dict[str, Session] = {}
         self._locks: dict[str, asyncio.Lock] = {}
-        self._store: SQLiteStore | None = SQLiteStore(db_path) if db_path is not None else None
+        # 共享连接由 server lifespan 统一 open/close；persist_sessions=False 时仅 L2 用库，L1 仍纯内存
+        use_shared = store is not None and persist_sessions
+        self._store: SQLiteStore | None = (
+            store if use_shared else (SQLiteStore(db_path) if db_path is not None else None)
+        )
+        self._owns_store = not use_shared
 
     @property
     def persistent(self) -> bool:
@@ -291,10 +302,10 @@ class SessionStore:
         self.sweep(settings)
 
     def close(self) -> None:
-        """释放内存缓存与锁并关闭连接，保留库文件。"""
+        """释放内存缓存与锁；仅关闭自建连接，共享连接由外部统一关闭，保留库文件。"""
         self._sessions.clear()
         self._locks.clear()
-        if self._store is not None:
+        if self._store is not None and self._owns_store:
             self._store.close()
 
     def _new_id(self) -> str:

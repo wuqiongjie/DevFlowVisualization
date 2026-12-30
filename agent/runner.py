@@ -135,6 +135,7 @@ async def _execute_loop(
     meta: dict[str, Any] | None = None,
     history_len: int = 0,
     mcp_tools_len: int = 0,
+    memory_recall: dict[str, Any] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """主/子 Agent 共用的推理与工具循环；末尾以内部 loop_result 交出本层汇总。"""
     emit_kwargs = ctx.event_kwargs()
@@ -215,7 +216,47 @@ async def _execute_loop(
             },
         )})
 
-        # 02 上下文与工具清单
+        # 02 长期记忆召回（本地检索单帧终态，0 LLM token；仅主分支展示，不进子 Agent）
+        if memory_recall is not None:
+            recall_items = list(memory_recall.get("items") or [])
+            hit_total = int(memory_recall.get("hit_count") or 0)
+            chars = int(memory_recall.get("chars") or sum(len(it.get("content", "")) for it in recall_items))
+            dur_ms = float(memory_recall.get("dur_ms") or 0.0)
+            mem_out_items = [
+                {k: it.get(k) for k in ("id", "kind", "content", "pinned", "source_session", "score")}
+                for it in recall_items
+            ]
+            recall_title = (
+                f"记忆召回 · 命中 {hit_total} 条，注入 {len(recall_items)} 条（{chars} 字符）"
+                if recall_items else "记忆召回 · 未命中相关事实"
+            )
+            off_r = ctx.elapsed()
+            yield ("span", {"seq": ctx.next_seq(), "event": make_event(
+                ctx.seq, node="memory:recall", kind="memory", loop=1,
+                title=recall_title,
+                desc=(
+                    "按当前提问在 memories 表检索（FTS5 + 关键词，0 次模型调用），"
+                    f"耗时 {dur_ms:.1f} ms，以临时 system 注入且不落会话历史。"
+                ),
+                off=off_r, dur=max(1.0, dur_ms),
+                ctx=f"命中 {hit_total} 条 / 注入 {len(recall_items)} 条",
+                payload={
+                    "input": {
+                        "query": truncate(str(memory_recall.get("query") or messages[-1]["content"]), 500),
+                        "top_k": int(memory_recall.get("top_k") or 0),
+                        "max_chars": int(memory_recall.get("max_chars") or 0),
+                        "candidates": int(memory_recall.get("candidate_count") or 0),
+                    },
+                    "output": {
+                        "hit_count": hit_total,
+                        "injected_count": len(recall_items),
+                        "chars": chars,
+                        "memories": mem_out_items,
+                    },
+                },
+            )})
+
+        # 03 上下文与工具清单
         off1 = ctx.elapsed()
         info = meta or {}
         history_turns = int(info.get("history_turns") or 0)
@@ -228,8 +269,15 @@ async def _execute_loop(
         preview_chars = int(info.get("preview_chars") or 0)
         tone_label = str(info.get("tone_label") or "")
         tone_key = str(info.get("tone_id") or "")
-        tone_prefix = "1 条 system 语气 + " if info.get("tone_injected") else ""
+        memory_prefix = "1 条 system 记忆 + " if info.get("memory_injected") else ""
+        tone_prefix = memory_prefix + ("1 条 system 语气 + " if info.get("tone_injected") else "")
         tone_note = f"当前语气预设：{tone_label}（{tone_key}）。" if tone_label else ""
+        memory_ids = ", ".join(str(mid) for mid in (info.get("memory_ids") or [])[:10])
+        memory_note = (
+            f"已注入 {int(info.get('memory_count') or 0)} 条长期记忆"
+            + (f"（{memory_ids}）。" if memory_ids else "。")
+            if info.get("memory_injected") else ""
+        )
         if trim_enabled:
             trim_note = f"裁剪已启用：淘汰 {evicted_turns} 轮、截断 {truncated_tools} 条工具消息，保留 {history_chars} 字符。"
         else:
@@ -244,7 +292,8 @@ async def _execute_loop(
             title=f"组装上下文 · {tone_prefix}{history_len} 条历史 + 1 条 user 消息 + {len(schemas)} 个工具",
             desc=(
                 f"第 {ctx.turn} 轮对话：携带 {history_turns} 轮历史与工具声明"
-                f"（get_weather + {mcp_tools_len} 个 MCP 工具 + 1 个委派元工具），会话状态由 SessionStore 维护。{tone_note}"
+                f"（get_weather + {mcp_tools_len} 个 MCP 工具 + 1 个委派元工具），会话状态由 SessionStore 维护。"
+                f"{memory_note}{tone_note}"
             ),
             off=off1, dur=ctx.elapsed() - off1, ctx=f"{len(messages)} 条消息",
             payload={
@@ -253,7 +302,7 @@ async def _execute_loop(
                     f"上下文就绪：{history_turns} 轮历史（{history_len} 条消息）+ 当前 user，"
                     f"共 {len(messages)} 条消息；已注册 get_weather、{mcp_tools_len} 个 MCP 工具"
                     f"（{', '.join(mcp.tool_names) if mcp else ''}）与委派元工具 {DELEGATE_TOOL_NAME}。"
-                    f"可用子 Agent 角色：{', '.join(SUBAGENTS.keys())}。{tone_note}{trim_note}"
+                    f"可用子 Agent 角色：{', '.join(SUBAGENTS.keys())}。{memory_note}{tone_note}{trim_note}"
                 ),
             },
         )})
@@ -637,11 +686,12 @@ async def run_agent(
     turn: int = 1,
     context_meta: dict[str, Any] | None = None,
     tone_id: str | None = None,
+    memory_recall: dict[str, Any] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """逐条 yield (sse_type, data)，SSE、非流式接口与 CLI 共用同一套轨迹。
 
     history 为只读历史快照；本轮消息在内部工作副本中演化，成功后通过 commit 事件交回调用方持久化。
-    语气预设只在请求工作副本前置注入 system，commit 前剥离，不写入持久化历史。
+    记忆召回块与语气预设只在请求工作副本前置注入 system，commit 前按前缀长度剥离，不写入持久化历史。
     子 Agent 上下文始终留在局部副本中，仅摘要经 delegate_task 的 tool 结果回填主历史。
     """
     started = time.perf_counter()
@@ -651,9 +701,13 @@ async def run_agent(
     all_schemas = [*TOOL_SCHEMAS, DELEGATE_SCHEMA, *mcp_tools]
     preset = resolve_tone(tone_id, s.default_tone_id)
     effective_tone = resolved_tone_id(tone_id, s.default_tone_id)
+    memory_block = str((memory_recall or {}).get("memory_block") or "")
+    recalled_items = list((memory_recall or {}).get("items") or [])
     system_part: list[dict[str, Any]] = (
-        [{"role": "system", "content": preset.system}] if preset is not None else []
+        ([{"role": "system", "content": memory_block}] if memory_block else [])
+        + ([{"role": "system", "content": preset.system}] if preset is not None else [])
     )
+    system_prefix_len = len(system_part)
     base_history = list(history or [])
     messages: list[dict[str, Any]] = [*system_part, *base_history, {"role": "user", "content": message}]
     meta = {
@@ -661,6 +715,9 @@ async def run_agent(
         "tone_injected": preset is not None,
         "tone_id": effective_tone,
         "tone_label": preset.label if preset is not None else "",
+        "memory_injected": bool(memory_block),
+        "memory_count": len(recalled_items),
+        "memory_ids": [it.get("id") for it in recalled_items if it.get("id")],
     }
     ctx = RunContext(s=s, client=client, mcp=mcp, started=started, turn=turn)
 
@@ -668,6 +725,7 @@ async def run_agent(
     async for kind, data in _execute_loop(
         ctx, messages, all_schemas, max_rounds=MAX_TOOL_ROUNDS,
         meta=meta, history_len=len(base_history), mcp_tools_len=len(mcp_tools),
+        memory_recall=memory_recall,
     ):
         if kind == "loop_result":
             loop_result = data
@@ -688,7 +746,7 @@ async def run_agent(
     cost = round(float(loop_result.get("cost_cny") or 0) + ctx.sub_cost, 6)
     answer = loop_result.get("answer") or ""
     tools = list(loop_result.get("tools") or [])
-    persist_messages = [m for m in loop_result["messages"] if m.get("role") != "system"]
+    persist_messages = list(loop_result["messages"][system_prefix_len:])
     yield ("commit", {
         "messages": persist_messages,
         "answer": answer, "usage": usage, "cost_cny": cost,

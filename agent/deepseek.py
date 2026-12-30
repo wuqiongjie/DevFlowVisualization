@@ -55,6 +55,8 @@ class DeepSeekClient:
         messages: str | list[dict[str, Any]],
         stream: bool,
         tools: list[dict[str, Any]] | None = None,
+        thinking: bool | None = None,
+        json_mode: bool = False,
     ) -> dict[str, Any]:
         """构造实际发往 DeepSeek Chat Completions 的请求体，供追踪展示复用。"""
         if isinstance(messages, str):
@@ -65,14 +67,17 @@ class DeepSeekClient:
             "stream": stream,
         }
         # DeepSeek V4 默认开启思考模式；简易单次对话默认关闭以降低时延与开销。
-        body["thinking"] = {"type": "enabled" if self.s.thinking else "disabled"}
-        if self.s.thinking:
+        use_thinking = self.s.thinking if thinking is None else thinking
+        body["thinking"] = {"type": "enabled" if use_thinking else "disabled"}
+        if use_thinking:
             body["reasoning_effort"] = self.s.reasoning_effort
         if stream:
             body["stream_options"] = {"include_usage": True}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
         return body
 
     @staticmethod
@@ -99,6 +104,8 @@ class DeepSeekClient:
         self,
         messages: str | list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        thinking: bool | None = None,
+        json_mode: bool = False,
     ) -> dict[str, Any]:
         """非流式聊天，返回 answer / reasoning / usage / tool_calls / model。"""
         async with httpx.AsyncClient(timeout=self.s.timeout, follow_redirects=True) as client:
@@ -106,7 +113,10 @@ class DeepSeekClient:
                 response = await client.post(
                     self.s.endpoint,
                     headers=self._headers(),
-                    json=self.payload(messages, stream=False, tools=tools),
+                    json=self.payload(
+                        messages, stream=False, tools=tools,
+                        thinking=thinking, json_mode=json_mode,
+                    ),
                 )
             except httpx.HTTPError as exc:
                 raise DeepSeekError(f"连接 DeepSeek API 失败：{exc}") from exc

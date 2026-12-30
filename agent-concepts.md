@@ -149,7 +149,7 @@ flowchart TD
 
 ## 4. 与本项目实现的映射
 
-本项目的真实运行时为 Python FastAPI + DeepSeek 的多轮对话 Agent：通过服务端内存会话保存完整的 `messages` 历史与工具调用闭环，支持可选按轮裁剪控制上下文长度，并落地 L1 同步串行子 Agent 委派（独立上下文 + 工具白名单 + 摘要回填）；**默认不做跨会话持久化与长期记忆、摘要式压缩、并行扇出与层级编排**（L1 会话持久化已作为可选能力实现），以便清晰呈现「感知 → 推理 → 行动 → 观察」的通用循环。
+本项目的真实运行时为 Python FastAPI + DeepSeek 的多轮对话 Agent：通过服务端会话保存完整的 `messages` 历史与工具调用闭环，支持可选按轮裁剪控制上下文长度，并落地 L1 同步串行子 Agent 委派（独立上下文 + 工具白名单 + 摘要回填）；跨会话持久化（L1）与跨会话事实记忆（L2）均为可选开关（默认关闭），**默认不做摘要式压缩、向量检索、并行扇出与层级编排**，以便清晰呈现「感知 → 推理 → 行动 → 观察」的通用循环。
 
 | 通用概念 | 本项目落点 | 说明 |
 |---|---|---|
@@ -166,7 +166,8 @@ flowchart TD
 | 跨会话持久化（L1） | `agent/store.py` + `agent/session.py` | 可选 `SESSION_PERSISTENCE=enabled` 将会话镜像落盘至 SQLite（`messages` 与 `TurnRecord` 同事务写入，启动时全量加载），跨进程重启仍可凭 `session_id` 续接；前端 `localStorage` 保存 `session_id`，不改 SSE 契约（详见 `tech-design/session-persistence.md`） |
 | 子智能体 / 上下文隔离（L1） | `agent/subagent.py` + `delegate_task` | 主 Agent 通过元工具串行委派 `doc_reader / weather_analyst / web_researcher`；子 Agent 持有独立 `[system, user]` 上下文、独立系统提示与工具白名单，仅回传摘要并闭合 `tool_call_id`，不污染主 `SessionStore`；`depth` 上限 1 |
 | 角色语气预设（配置层 / 提示词模板） | `agent/presets.py` + `agent/runner.py` | 6 项人工预置语气模板按 `tone_id` 显式选择；每轮在请求工作副本前置注入 `system`，`commit` 前剥离，不写入 `SessionStore.messages`；仅作用主 Agent，前端切换即 reset 会话（详见 `tech-design/tone-presets.md`，**非长期记忆**） |
-| 长期记忆（L2+）/ 摘要式压缩 | **未实现** | L1 仅做会话持久化镜像（情节记忆的跨重启保存），无事实记忆、向量检索与模型摘要续写；演进路线见 `tech-design/session-persistence.md` 第 10 节 |
+| 长期记忆（L2 事实记忆） | `agent/memory.py` + `agent/store.py` + `agent/runner.py` | **已实现**（默认关闭，`MEMORY_ENABLED=enabled` 开启）：`memories` 表独立存活于 L1 会话回收之外（`source_session` 无外键）；每轮本地 FTS5 trigram + LIKE + 置顶混合召回与规则打分，包装为临时 `system` 注入并在 `commit` 前按前缀长度剥离；`user` 与 `context` 间发 `node=memory:recall, kind=memory` 单帧 Span（0 模型 token）；`commit` 成功后异步调用非流式模型抽取事实并经过去重/长度/类别/置顶保护与写锁落库，抽取费用记 `memory_meta` 独立暴露（详见 `tech-design/fact-memory.md`） |
+| 语义向量检索（L4）/ 摘要式压缩与卸载（L3） | **未实现** | L2 当前使用 SQLite 词法检索（FTS5 + LIKE）而非 Embedding 向量相似度；长历史仍采用按轮裁剪与字段级截断而非模型摘要续写；演进边界见 `tech-design/fact-memory.md` |
 | Plan-and-Execute / Reflection / 并行 Fan-out / Handoff / A2A | **未实现** | 当前为 ReAct 变体（多轮对话 + 工具调用 + L1 串行委派），见 `tech-design/subagent.md` L2–L4 |
 
 ---

@@ -234,4 +234,4 @@ CLI（`agent/__main__.py`）不实例化持久化 `SessionStore`。
 3. **`SessionStore.messages` 保持纯净**：任何记忆注入都沿用 `agent/presets.py` 的「工作副本前置注入、`commit` 前剥离」模式，不写进 `SessionStore.messages`，否则按轮裁剪淘汰旧轮时会连带丢失长期记忆，且 Context Span 的 `payload.input.messages` 将与真实请求体不一致。
 4. **`commit` 后异步钩子**：L2 的事实抽取与记忆写入应在 `session_store.commit()` 成功之后触发（如 `asyncio.create_task` 或事件回调），与对话事务解耦；事实抽取失败不得影响本轮已提交回答。SSE 事件类型无需变更，L2 仅新增 `node=memory:recall` 的 `span` 帧，复用 `agent/trace.py` 已预留的 `memory` 类别码。
 
-> 后续若实现 L2，另起 `tech-design/fact-memory.md`，不覆盖本方案。
+> L2 详细方案已另起 `tech-design/fact-memory.md`（状态：已实现，2026-12-30），不覆盖本方案。
