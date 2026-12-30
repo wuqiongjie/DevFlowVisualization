@@ -29,6 +29,10 @@ python -m uvicorn agent.server:app --reload
 
 启动后浏览器访问 **http://127.0.0.1:8000**，在左侧输入框输入问题并按 Enter（Shift+Enter 换行）即可，例如「北京今天天气怎么样？」。底部控制条支持暂停/继续与重放刚完成的真实执行链路。
 
+访问 **http://127.0.0.1:8000/db** 打开 SQLite 内容管理页面：默认连接 `SESSION_DB_PATH`（`.data/sessions.db`），可切换项目内其它 `.db / .sqlite / .sqlite3` 文件，支持表结构与索引查看、分页/搜索/排序浏览、JSON 长单元格展开、行增删改、只读 SQL 查询以及 CSV / JSON 导出。
+
+> 注意：开启 `SESSION_PERSISTENCE=enabled` 时，服务端内存仍保留活跃会话副本；若通过管理页直接删除或修改 `sessions` 表中的活跃会话，需重启服务（或调用 `/api/session/reset`）以避免下一轮对话将内存状态写回覆盖。
+
 服务启动为前置条件：前端通过 `POST /api/chat/stream` 与真实 Agent 通信，未启动时输入框会给出提示。
 
 ## 天气查询工具
@@ -107,6 +111,16 @@ CLI 打印工具与 `[SUBAGENT]` 委派记录、回答及模型、圈数、工�
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 托管 `index.html` |
+| `GET /db` | 托管 `db-admin.html`（SQLite 内容管理页面） |
+| `GET /api/db/databases` | 列出项目内可管理的 SQLite 文件与默认库 |
+| `GET /api/db/schema?db=` | 返回表/视图、列、索引、主键、行数与建表语句 |
+| `GET /api/db/rows?db=&table=&q=&order_by=&order_dir=&page=&page_size=` | 分页查询行数据，支持全字段模糊搜索与列排序 |
+| `GET /api/db/row?db=&table=&pk=` | 按行标识读取单行完整内容 |
+| `POST /api/db/rows` | 新增行，请求体 `{"db","table","values"}` |
+| `PUT /api/db/rows` | 更新行，请求体 `{"db","table","pk","values"}` |
+| `DELETE /api/db/rows` | 删除行，请求体 `{"db","table","pk"}` |
+| `POST /api/db/sql` | 只读 SQL 查询，请求体 `{"db","sql","limit"}`，仅允许单条 SELECT / WITH / PRAGMA / EXPLAIN |
+| `GET /api/db/export?db=&table=&format=csv|json` | 导出表数据（支持与行列表相同的筛选与排序） |
 | `GET /api/health` | 返回密钥是否已配置、当前模型、已注册工具列表（含 `delegate_task`）、子 Agent 角色 `subagents`、语气预设元数据 `tones` 与 `default_tone_id`、活跃会话统计 `sessions`（含 `persistence` 与数据库文件名） |
 | `POST /api/chat` | 非流式多轮对话，返回 `answer`、`usage`、`cost_cny`、`events`、`loops`、`turn`、`session_id`、`tone_id`、`tools`、`subagents`（`answer` 只含主 Agent 文本） |
 | `POST /api/chat/stream` | SSE 流式多轮对话，事件类型：`span`（按 `seq` upsert，工具与委派边界含执行前 `active=true` 与完成后替换两帧，子事件附 `agentId / parentSeq / depth / agentName`）、`phase`（`thinking` / `reasoning` / `generating` / `tool_planning` / `mcp_call` / `tool_call` / `subagent_call`，含 `round` 及工具/委派元信息）、`delta`、`reasoning`、`reset`、`done`（含 `tone_id`、`subagents` 与主+子合计 `usage / cost_cny`）、`error` |
@@ -118,9 +132,11 @@ CLI 打印工具与 `[SUBAGENT]` 委派记录、回答及模型、圈数、工�
 
 ```text
 index.html           # 单文件前端：会话终端 + 执行流水 + 时间线 + Span 详情 + 底部控制条
+db-admin.html        # 单文件前端：SQLite 内容管理页面（表结构 / 行编辑 / SQL / 导出）
 design-contract.md   # 视觉与交互设计契约（视觉 token 唯一入口）
 agent/
   config.py          # 环境变量与 .env 读取
+  db_admin.py        # SQLite 内容管理 API：库发现、schema、行 CRUD、只读 SQL 与导出
   deepseek.py        # DeepSeek Chat Completions 客户端（流式/非流式 + tool_calls）
   tools.py           # 天气查询工具（Open-Meteo）与 OpenAI 函数调用 schema
   mcp_client.py      # MCP stdio 客户端管理（Filesystem 只读白名单 + Fetch，tools/list 转 function schema）

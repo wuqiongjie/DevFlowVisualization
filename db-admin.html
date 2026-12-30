@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SQLite 内容管理 · 工业控制台</title>
+<style>
+:root {
+  --canvas: #141618;
+  --canvas-line: rgba(255, 255, 255, .028);
+  --canvas-brush: rgba(255, 255, 255, .016);
+  --surface: #1d2022;
+  --surface-2: #25292c;
+  --subtle: #2e3337;
+  --border: #3a4044;
+  --border-strong: #555e63;
+  --text: #ebe9e2;
+  --text-2: #b9b8b0;
+  --text-3: #8d918d;
+  --accent: #f0a500;
+  --accent-soft: rgba(240, 165, 0, .13);
+  --accent-mid: #a97000;
+  --success: #79a85f;
+  --success-soft: rgba(121, 168, 95, .14);
+  --warning: #f0a500;
+  --danger: #d4523c;
+  --danger-soft: rgba(212, 82, 60, .14);
+  --steel: #7d9bab;
+  --steel-soft: rgba(125, 155, 171, .13);
+  --hazard-a: #d9a406;
+  --hazard-b: #17191b;
+  --r-sm: 0px;
+  --r-md: 2px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-tag: 9px;
+  --fs-caption: 11px;
+  --fs-body: 13px;
+  --fs-title: 13px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background-color: var(--canvas);
+  background-image:
+    repeating-linear-gradient(90deg, var(--canvas-brush) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(0deg, var(--canvas-line) 0 1px, transparent 1px 48px),
+    repeating-linear-gradient(90deg, var(--canvas-line) 0 1px, transparent 1px 48px);
+  color: var(--text);
+  font: 400 var(--fs-body)/1.6 var(--font-sans);
+}
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--canvas); }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--r-sm); }
+::-webkit-scrollbar-thumb:hover { background: var(--accent-mid); }
+button, input, select, textarea { font: inherit; }
+button {
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, var(--surface-2), var(--surface));
+  color: var(--text-2);
+  border-radius: var(--r-sm);
+  padding: 5px 12px;
+  cursor: pointer;
+  font-size: var(--fs-caption);
+  font-family: var(--font-mono);
+  letter-spacing: .05em;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.05);
+  transition: border-color .12s, color .12s, background .12s;
+}
+button:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+button:active { background: var(--subtle); border-color: var(--accent); box-shadow: inset 0 2px 4px rgba(0,0,0,.45); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #16181a; font-weight: 700; }
+button.primary:hover { background: #ffbd3a; color: #16181a; }
+button.danger { border-color: var(--danger); color: var(--danger); }
+button.danger:hover { background: var(--danger-soft); color: #f07b68; border-color: #f07b68; }
+button.mini { padding: 2px 7px; font-size: var(--fs-tag); }
+input, select, textarea {
+  background: #15181a; color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  padding: 5px 9px; font-size: var(--fs-caption);
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.45);
+}
+input::placeholder, textarea::placeholder { color: var(--text-3); }
+input[type="search"] { font-family: var(--font-sans); }
+select { font-family: var(--font-mono); cursor: pointer; }
+textarea { font-family: var(--font-mono); line-height: 1.5; resize: vertical; }
+
+.app { height: 100vh; display: flex; flex-direction: column; }
+.workspace {
+  order: 1; flex: 1; min-height: 0;
+  width: 100%; max-width: 1440px; margin: 0 auto;
+  display: grid; grid-template-columns: 268px minmax(0, 1fr);
+  gap: 16px; padding: 16px 20px;
+}
+.left-stack { display: grid; grid-template-rows: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; min-width: 0; min-height: 0; }
+.right-stack { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+.panel {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 2px 8px rgba(0,0,0,.24);
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+}
+.panel::before, .panel::after {
+  content: ""; position: absolute; width: 5px; height: 5px; pointer-events: none;
+  border-radius: 50%; background: #121415; border: 1px solid var(--border-strong);
+  box-shadow: inset 0 1px 1px rgba(0,0,0,.8);
+}
+.panel::before { top: 5px; right: 5px; }
+.panel::after { bottom: 5px; right: 5px; }
+.panel-head {
+  position: relative; flex: 0 0 auto;
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 14px; border-bottom: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, var(--surface-2), #202427);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.05);
+  font-size: var(--fs-title); font-weight: 700; letter-spacing: .04em;
+}
+.panel-head::after { content: ""; position: absolute; top: 0; left: 0; width: 3px; height: 100%; background: var(--accent-mid); }
+.panel-idx {
+  display: inline-block; padding: 1px 6px; background: var(--accent); color: #16181a;
+  font: 700 var(--fs-tag) var(--font-mono); letter-spacing: .08em;
+}
+.panel-head .hint { margin-left: auto; font-size: var(--fs-caption); font-weight: 400; font-family: var(--font-mono); color: var(--text-3); }
+.panel-body { flex: 1; min-height: 0; overflow: auto; }
+
+/* 数据库选择条 */
+.db-bar {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  border-bottom: 1px solid var(--border); background: var(--surface-2);
+}
+.db-bar label { font: 700 var(--fs-tag) var(--font-mono); color: var(--text-3); letter-spacing: .1em; }
+.db-bar select { flex: 1; min-width: 0; }
+
+/* 表清单 */
+.table-list { padding: 6px 0; }
+.table-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 7px 12px; border: 0; border-left: 3px solid transparent;
+  background: transparent; color: var(--text-2); text-align: left;
+  font-family: var(--font-mono); font-size: var(--fs-caption);
+  border-radius: 0; box-shadow: none;
+}
+.table-item:nth-child(even) { background: rgba(255,255,255,.015); }
+.table-item:hover { background: var(--accent-soft); color: var(--text); border-left-color: var(--accent-mid); }
+.table-item.active { background: var(--accent-soft); color: var(--text); border-left-color: var(--accent); }
+.table-item .tname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.table-item .tcount { font: 600 var(--fs-tag) var(--font-mono); color: var(--text-3); padding: 1px 5px; border: 1px solid var(--border); background: var(--surface); }
+.table-item.active .tcount { color: var(--accent); border-color: var(--accent-mid); }
+.tag-view { font: 700 var(--fs-tag) var(--font-mono); color: var(--steel); border: 1px solid var(--steel); padding: 0 3px; }
+
+/* 表结构 */
+.schema-meta { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.chip { font: 600 var(--fs-tag) var(--font-mono); color: var(--text-3); border: 1px solid var(--border); padding: 2px 6px; background: var(--surface-2); }
+.chip b { color: var(--text-2); font-weight: 600; }
+.schema-cols { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); }
+.schema-cols th {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--surface-2); border-bottom: 1px solid var(--border-strong);
+  padding: 5px 8px; text-align: left; font: 700 var(--fs-tag) var(--font-mono);
+  letter-spacing: .08em; color: var(--text-3);
+}
+.schema-cols td { padding: 5px 8px; border-bottom: 1px solid rgba(58,64,68,.6); vertical-align: top; }
+.schema-cols td.mono, .schema-cols th.mono { font-family: var(--font-mono); }
+.schema-cols tr:nth-child(even) td { background: rgba(255,255,255,.015); }
+.pk-badge { font: 700 var(--fs-tag) var(--font-mono); color: #16181a; background: var(--accent); padding: 0 4px; }
+.nn-badge { font: 700 var(--fs-tag) var(--font-mono); color: var(--danger); border: 1px solid var(--danger); padding: 0 3px; }
+.schema-ddl { padding: 8px 12px; border-top: 1px solid var(--border); }
+.schema-ddl pre {
+  margin: 4px 0 0; max-height: 84px; overflow: auto; padding: 6px 8px;
+  background: #15181a; border: 1px solid var(--border); color: var(--text-2);
+  font: 400 var(--fs-tag)/1.5 var(--font-mono); white-space: pre-wrap;
+}
+
+/* Tabs */
+.tabs { display: flex; align-items: center; gap: 2px; margin-left: 4px; }
+.tab {
+  border: 1px solid transparent; background: transparent; color: var(--text-3);
+  padding: 3px 10px; font: 700 var(--fs-caption) var(--font-mono); letter-spacing: .06em;
+}
+.tab:hover { color: var(--accent); background: var(--accent-soft); border-color: var(--border); }
+.tab.active { background: var(--accent); color: #16181a; border-color: var(--accent); }
+.tabview { display: none; flex: 1; min-height: 0; flex-direction: column; }
+.tabview.active { display: flex; }
+
+/* 工具条 */
+.toolbar {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2);
+}
+.toolbar .grow { flex: 1; }
+.toolbar input[type="search"] { width: 240px; max-width: 100%; }
+.toolbar select { padding: 5px 6px; }
+.toolbar .readout { font: 600 var(--fs-caption) var(--font-mono); color: var(--text-3); }
+.toolbar .readout b { color: var(--accent); }
+
+/* 数据表格 */
+.table-wrap { flex: 1; min-height: 0; overflow: auto; }
+.data-grid { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); }
+.data-grid thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--surface-2); border-bottom: 1px solid var(--border-strong);
+  border-right: 1px solid var(--border); padding: 6px 10px; text-align: left;
+  font: 700 var(--fs-tag) var(--font-mono); letter-spacing: .06em; color: var(--text-2);
+  white-space: nowrap; cursor: pointer; user-select: none;
+}
+.data-grid thead th:hover { color: var(--accent); background: var(--subtle); }
+.data-grid thead th .sort { color: var(--accent); margin-left: 4px; }
+.data-grid thead th .col-type { display: block; font-weight: 400; color: var(--text-3); font-size: var(--fs-tag); letter-spacing: 0; }
+.data-grid tbody td {
+  padding: 6px 10px; border-bottom: 1px solid rgba(58,64,68,.55);
+  border-right: 1px solid rgba(58,64,68,.4); vertical-align: top;
+  max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.data-grid tbody tr:nth-child(even) td { background: rgba(255,255,255,.015); }
+.data-grid tbody tr:hover td { background: var(--accent-soft); }
+.data-grid td.null { color: var(--text-3); font-style: italic; font-family: var(--font-mono); }
+.data-grid td.json-cell { font-family: var(--font-mono); cursor: pointer; }
+.data-grid td.json-cell:hover { color: var(--accent); }
+.json-chip {
+  display: inline-block; padding: 0 4px; margin-right: 5px;
+  font: 700 var(--fs-tag) var(--font-mono); color: var(--steel);
+  border: 1px solid var(--steel); background: var(--steel-soft);
+}
+.row-actions { white-space: nowrap; }
+.row-actions button { margin-right: 4px; }
+
+/* 分页 */
+.pager {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+  padding: 7px 12px; border-top: 1px solid var(--border); background: var(--surface-2);
+  font: 600 var(--fs-caption) var(--font-mono); color: var(--text-3);
+}
+.pager .spacer { flex: 1; }
+
+/* SQL 面板 */
+.sql-editor { padding: 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.sql-editor textarea { width: 100%; min-height: 112px; font-size: var(--fs-body); }
+.sql-editor .sql-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.sql-editor .hint { font-size: var(--fs-tag); font-family: var(--font-mono); color: var(--text-3); margin-left: auto; }
+.sql-result { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sql-status { padding: 6px 12px; border-bottom: 1px solid var(--border); font: 600 var(--fs-caption) var(--font-mono); color: var(--text-3); }
+.sql-status b { color: var(--success); }
+
+/* 空态 / 加载态 */
+.empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; padding: 42px 20px; color: var(--text-3);
+  font: 600 var(--fs-caption) var(--font-mono); letter-spacing: .06em; text-align: center;
+}
+.empty::before { content: "□"; font-size: 20px; color: var(--border-strong); }
+.skeleton {
+  height: 14px; margin: 10px 12px;
+  background: repeating-linear-gradient(45deg, var(--subtle) 0 8px, #272b2e 8px 16px);
+  background-size: 100% 100%; animation: slide 1s steps(4, end) infinite;
+}
+@keyframes slide { 0% { background-position: 0 0; } 100% { background-position: 32px 0; } }
+
+/* 底部控制条 */
+.controlbar {
+  order: 2; flex: 0 0 56px; width: 100%;
+  display: flex; align-items: center; gap: 16px; padding: 4px 20px 0;
+  background-color: var(--surface);
+  background-image: repeating-linear-gradient(45deg, var(--hazard-a) 0 10px, var(--hazard-b) 10px 20px);
+  background-size: 100% 5px; background-repeat: no-repeat; background-position: top;
+  border-top: 1px solid var(--border-strong);
+  box-shadow: inset 0 5px 0 var(--surface), 0 -6px 18px rgba(0,0,0,.28);
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+}
+.led { display: inline-flex; align-items: center; gap: 7px; font: 600 var(--fs-caption) var(--font-mono); letter-spacing: .1em; color: var(--text-2); }
+.led-dot { width: 8px; height: 8px; background: var(--success); border: 1px solid #3f5a32; box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+.led.busy .led-dot { background: var(--accent); border-color: #6d4a00; animation: blink .8s steps(1, end) infinite; }
+.led.error .led-dot { background: var(--danger); border-color: #7a2c1d; }
+@keyframes blink { 0%, 60% { opacity: 1; } 61%, 100% { opacity: .35; } }
+.led-msg { color: var(--text-3); font: 400 var(--fs-caption) var(--font-sans); max-width: 480px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.led.error .led-msg { color: #f08b78; }
+.stat { margin-left: auto; display: flex; align-items: center; gap: 0; }
+.metric { display: flex; flex-direction: column; gap: 1px; padding: 0 16px; border-left: 1px solid var(--border); }
+.metric-k { font-size: var(--fs-tag); letter-spacing: .12em; color: var(--text-3); font-weight: 600; }
+.metric-v { font-size: var(--fs-body); font-weight: 600; color: var(--text); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 模态 */
+.modal-mask {
+  position: fixed; inset: 0; z-index: 50; display: none;
+  align-items: center; justify-content: center; padding: 24px;
+  background: rgba(8,10,11,.78);
+}
+.modal-mask.open { display: flex; }
+.modal {
+  width: 620px; max-width: 100%; max-height: 86vh; display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  box-shadow: 0 18px 50px rgba(0,0,0,.55);
+}
+.modal-head {
+  display: flex; align-items: center; gap: 8px; padding: 9px 14px;
+  border-bottom: 1px solid var(--border-strong); background: var(--surface-2);
+  font-size: var(--fs-title); font-weight: 700;
+}
+.modal-head .hint { margin-left: auto; font: 400 var(--fs-caption) var(--font-mono); color: var(--text-3); }
+.modal-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
+.modal-foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--surface-2); }
+.form-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font: 700 var(--fs-caption) var(--font-mono); color: var(--text-2); }
+.field label .type { font-weight: 400; color: var(--text-3); margin-left: 6px; }
+.field label .req { color: var(--danger); margin-left: 4px; }
+.field input, .field textarea, .field select { width: 100%; }
+.field textarea { min-height: 92px; }
+.field .field-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.code-view {
+  margin: 0; padding: 10px; max-height: 46vh; overflow: auto;
+  background: #15181a; border: 1px solid var(--border);
+  color: var(--text-2); font: 400 var(--fs-caption)/1.6 var(--font-mono);
+  white-space: pre-wrap; word-break: break-all;
+}
+.confirm-text { color: var(--text-2); font-size: var(--fs-body); }
+.confirm-text code { color: var(--accent); font-family: var(--font-mono); }
+
+@media (max-width: 1180px) {
+  .workspace { grid-template-columns: 230px minmax(0, 1fr); gap: 12px; padding: 12px; }
+  .toolbar input[type="search"] { width: 170px; }
+}
+@media (max-width: 768px) {
+  .workspace { grid-template-columns: 1fr; grid-template-rows: 220px minmax(0, 1fr); overflow: auto; }
+  .left-stack { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; }
+  .controlbar .led-msg { display: none; }
+  .metric { padding: 0 10px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="workspace">
+    <div class="left-stack">
+      <section class="panel">
+        <div class="panel-head"><span class="panel-idx">01</span> 数据库 / 表清单 <span class="hint" id="dbMeta">--</span></div>
+        <div class="db-bar">
+          <label for="dbSelect">DB</label>
+          <select id="dbSelect" aria-label="选择 SQLite 数据库"></select>
+          <button id="btnRefreshDb" class="mini" title="刷新数据库与表清单">刷新</button>
+        </div>
+        <div class="panel-body"><div class="table-list" id="tableList"></div></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><span class="panel-idx">02</span> 表结构 <span class="hint" id="schemaHint">SCHEMA</span></div>
+        <div class="panel-body" id="schemaBody">
+          <div class="empty">选择一张表查看字段与索引</div>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel right-stack">
+      <div class="panel-head">
+        <span class="panel-idx">03</span> 内容操作台
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="rows" role="tab" aria-selected="true">表数据</button>
+          <button class="tab" data-tab="sql" role="tab" aria-selected="false">SQL 查询</button>
+        </div>
+        <span class="hint" id="activeTable">--</span>
+      </div>
+
+      <div class="tabview active" id="view-rows">
+        <div class="toolbar">
+          <input type="search" id="searchInput" placeholder="全字段模糊搜索…" aria-label="搜索行">
+          <select id="pageSize" aria-label="每页条数">
+            <option value="20">20 / 页</option><option value="50">50 / 页</option><option value="100">100 / 页</option>
+          </select>
+          <button id="btnInsert" class="primary">+ 新增行</button>
+          <button id="btnExportCsv">导出 CSV</button>
+          <button id="btnExportJson">导出 JSON</button>
+          <button id="btnRefreshRows">刷新</button>
+          <span class="readout grow" id="rowsReadout"></span>
+        </div>
+        <div class="table-wrap" id="gridWrap"><div class="empty">请选择左侧数据表</div></div>
+        <div class="pager">
+          <span id="pagerInfo">0 行</span>
+          <span class="spacer"></span>
+          <button id="btnPrev" class="mini">◀ 上一页</button>
+          <span id="pagerPage">1 / 1</span>
+          <button id="btnNext" class="mini">下一页 ▶</button>
+        </div>
+      </div>
+
+      <div class="tabview" id="view-sql">
+        <div class="sql-editor">
+          <textarea id="sqlInput" spellcheck="false" placeholder="SELECT * FROM sessions LIMIT 10;  （Ctrl + Enter 执行只读查询）"></textarea>
+          <div class="sql-actions">
+            <button id="btnRunSql" class="primary">执行查询</button>
+            <button class="mini" data-sample="SELECT name, type FROM sqlite_master WHERE type IN ('table','view') ORDER BY name">示例: 对象清单</button>
+            <button class="mini" data-sample="SELECT name, sql FROM sqlite_master WHERE type='index' ORDER BY name">示例: 索引</button>
+            <button class="mini" data-sample="SELECT COUNT(*) AS total, MIN(created_at) AS first_ts, MAX(updated_at) AS last_ts FROM sessions">示例: 统计</button>
+            <span class="hint">只读 · SELECT / WITH / PRAGMA / EXPLAIN · 最多 500 行</span>
+          </div>
+        </div>
+        <div class="sql-result">
+          <div class="sql-status" id="sqlStatus">等待执行 SQL 查询</div>
+          <div class="table-wrap" id="sqlWrap"><div class="empty">输入 SQL 并点击执行</div></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="controlbar">
+    <div class="led" id="statusLed"><span class="led-dot"></span><span id="statusText">READY</span></div>
+    <span class="led-msg" id="statusMsg">SQLite 内容管理控制台已就绪</span>
+    <div class="stat">
+      <div class="metric"><span class="metric-k">DATABASE</span><span class="metric-v" id="mDb">--</span></div>
+      <div class="metric"><span class="metric-k">TABLES / ROWS</span><span class="metric-v" id="mCounts">--</span></div>
+      <div class="metric"><span class="metric-k">SCHEMA VER</span><span class="metric-v" id="mVersion">--</span></div>
+    </div>
+  </footer>
+</div>
+
+<div class="modal-mask" id="rowModal" role="dialog" aria-modal="true" aria-labelledby="rowModalTitle">
+  <div class="modal">
+    <div class="modal-head"><span class="panel-idx">EDIT</span><span id="rowModalTitle">编辑行</span><span class="hint" id="rowModalHint"></span></div>
+    <div class="modal-body"><div class="form-grid" id="rowForm"></div></div>
+    <div class="modal-foot">
+      <button id="btnCancelRow">取消</button>
+      <button id="btnSaveRow" class="primary">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="viewModal" role="dialog" aria-modal="true" aria-labelledby="viewModalTitle">
+  <div class="modal">
+    <div class="modal-head"><span class="panel-idx">CELL</span><span id="viewModalTitle">单元格内容</span><span class="hint" id="viewModalHint"></span></div>
+    <div class="modal-body"><pre class="code-view" id="cellCode"></pre></div>
+    <div class="modal-foot">
+      <button id="btnToggleFormat">JSON 格式化</button>
+      <button id="btnCopyCell">复制</button>
+      <button id="btnCloseView">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="modal" style="width:420px">
+    <div class="modal-head"><span class="panel-idx">WARN</span><span id="confirmTitle">确认操作</span></div>
+    <div class="modal-body"><div class="confirm-text" id="confirmText"></div></div>
+    <div class="modal-foot">
+      <button id="btnCancelConfirm">取消</button>
+      <button id="btnOkConfirm" class="danger">确认删除</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    db: '', databases: [], schema: null, table: '', tableInfo: null,
+    page: 1, pageSize: 20, q: '', orderBy: '', orderDir: 'asc', rows: [], total: 0, pages: 1,
+    tab: 'rows', modalRow: null, modalMode: 'edit', confirmAction: null, rawCell: '', prettyCell: false,
+  };
+
+  function setStatus(kind, text, msg = '') {
+    const led = $('statusLed');
+    led.className = 'led' + (kind === 'busy' ? ' busy' : kind === 'error' ? ' error' : '');
+    $('statusText').textContent = text;
+    $('statusMsg').textContent = msg;
+  }
+
+  async function api(path, options = {}) {
+    const res = await fetch(path, {
+      headers: { 'Content-Type': 'application/json' },
+      ...options,
+    });
+    const text = await res.text();
+    let data;
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
+    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data));
+    return data;
+  }
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function fmtCell(value) {
+    if (value === null || value === undefined) return '<span class="null">NULL</span>';
+    const s = String(value);
+    const isJson = /^\s*[\[{]/.test(s);
+    const preview = s.length > 110 ? s.slice(0, 110) + '…' : s;
+    return (isJson ? '<span class="json-chip">JSON</span>' : '') + esc(preview);
+  }
+
+  function isJsonLike(value) {
+    return typeof value === 'string' && /^\s*[\[{]/.test(value);
+  }
+
+  function isLongOrJson(value) {
+    if (value === null || value === undefined) return false;
+    const s = String(value);
+    return isJsonLike(s) || s.length > 110;
+  }
+
+  // ---- 数据库与 schema ----
+  async function loadDatabases() {
+    setStatus('busy', 'LOAD', '读取项目内 SQLite 数据库…');
+    try {
+      const data = await api('/api/db/databases');
+      state.databases = data.databases || [];
+      const sel = $('dbSelect');
+      sel.innerHTML = state.databases.map((d) =>
+        `<option value="${esc(d.name)}">${esc(d.name)} (${(d.size / 1024).toFixed(1)} KB)</option>`).join('');
+      if (!state.databases.length) {
+        sel.innerHTML = '<option value="">未发现数据库文件</option>';
+        $('tableList').innerHTML = '<div class="empty">项目内未发现 .db / .sqlite 文件</div>';
+        $('schemaBody').innerHTML = '<div class="empty">无数据库</div>';
+        $('gridWrap').innerHTML = '<div class="empty">无数据库</div>';
+        setStatus('error', 'NO DB', '请在项目目录放置 SQLite 数据库文件');
+        return;
+      }
+      const target = state.db && state.databases.some((d) => d.name === state.db)
+        ? state.db : (data.default_db || state.databases[0].name);
+      sel.value = target;
+      state.db = target;
+      await loadSchema();
+    } catch (err) {
+      setStatus('error', 'ERROR', err.message);
+    }
+  }
+
+  async function loadSchema() {
+    if (!state.db) return;
+    setStatus('busy', 'LOAD', '读取表结构…');
+    try {
+      const data = await api('/api/db/schema?db=' + encodeURIComponent(state.db));
+      state.schema = data;
+      $('dbMeta').textContent = `${data.tables.length} 对象 · ${(data.size / 1024).toFixed(1)} KB`;
+      $('mDb').textContent = data.db;
+      $('mCounts').textContent = `${data.tables.length} / ${data.tables.reduce((a, t) => a + Math.max(0, t.row_count), 0)}`;
+      $('mVersion').textContent = `v${data.user_version} · ${data.journal_mode.toUpperCase()}`;
+      renderTableList();
+      const keep = state.table && data.tables.some((t) => t.name === state.table);
+      if (keep) {
+        selectTable(state.table);
+      } else if (data.tables.length) {
+        selectTable(data.tables[0].name);
+      } else {
+        state.table = ''; state.tableInfo = null;
+        $('tableList').innerHTML = '<div class="empty">数据库中没有表</div>';
+        $('schemaBody').innerHTML = '<div class="empty">无表结构</div>';
+        $('gridWrap').innerHTML = '<div class="empty">空数据库</div>';
+        $('activeTable').textContent = '--';
+      }
+      setStatus('ok', 'READY', `已连接 ${data.db}`);
+    } catch (err) {
+      setStatus('error', 'ERROR', err.message);
+    }
+  }
+
+  function renderTableList() {
+    $('tableList').innerHTML = state.schema.tables.map((t) => `
+      <button class="table-item ${t.name === state.table ? 'active' : ''}" data-table="${esc(t.name)}" title="${esc(t.name)}">
+        <span class="tname">${esc(t.name)}</span>
+        ${t.is_view ? '<span class="tag-view">VIEW</span>' : ''}
+        <span class="tcount">${t.row_count < 0 ? '?' : t.row_count}</span>
+      </button>`).join('');
+  }
+
+  function renderSchema(info) {
+    const idxCount = info.indexes ? info.indexes.length : 0;
+    const idxHtml = idxCount
+      ? info.indexes.map((i) => `${esc(i.name)}${i.unique ? ' [UNIQUE]' : ''}`).join(' · ')
+      : '无显式索引';
+    $('schemaHint').textContent = `${info.columns.length} 列 · ${idxCount} 索引`;
+    $('schemaBody').innerHTML = `
+      <div class="schema-meta">
+        <span class="chip">ROWS <b>${info.row_count}</b></span>
+        <span class="chip">PK <b>${esc(info.pk_columns.join(', ') || '—')}</b></span>
+        <span class="chip">EDIT <b>${info.editable ? '允许' : '只读'}</b></span>
+      </div>
+      <table class="schema-cols">
+        <thead><tr><th>字段</th><th>类型</th><th>约束</th></tr></thead>
+        <tbody>${info.columns.map((c) => `
+          <tr>
+            <td class="mono">${esc(c.name)}</td>
+            <td class="mono">${esc(c.type || 'ANY')}</td>
+            <td>${c.pk ? '<span class="pk-badge">PK' + (c.pk > 1 ? c.pk : '') + '</span> ' : ''}${c.notnull ? '<span class="nn-badge">NOT NULL</span>' : ''}</td>
+          </tr>`).join('')}</tbody>
+      </table>
+      <div class="schema-ddl"><div class="chip">INDEXES</div> <span style="font:400 var(--fs-tag) var(--font-mono);color:var(--text-3)">${idxHtml}</span>
+        ${info.sql ? `<pre>${esc(info.sql)}</pre>` : ''}
+      </div>`;
+  }
+
+  function selectTable(name) {
+    state.table = name;
+    state.page = 1;
+    state.q = '';
+    state.orderBy = '';
+    state.orderDir = 'asc';
+    $('searchInput').value = '';
+    state.tableInfo = state.schema.tables.find((t) => t.name === name) || null;
+    $('activeTable').textContent = name;
+    renderTableList();
+    if (state.tableInfo) renderSchema(state.tableInfo);
+    loadRows();
+  }
+
+  // ---- 行数据 ----
+  async function loadRows() {
+    if (!state.table) return;
+    setStatus('busy', 'LOAD', `读取 ${state.table}…`);
+    $('gridWrap').innerHTML = '<div class="skeleton"></div><div class="skeleton" style="width:72%"></div><div class="skeleton" style="width:85%"></div>';
+    const params = new URLSearchParams({
+      db: state.db, table: state.table, q: state.q,
+      order_dir: state.orderDir, page: String(state.page), page_size: String(state.pageSize),
+    });
+    if (state.orderBy) params.set('order_by', state.orderBy);
+    try {
+      const data = await api('/api/db/rows?' + params);
+      state.rows = data.rows; state.total = data.total; state.pages = data.pages;
+      $('btnInsert').disabled = !data.editable;
+      renderRows(data);
+      setStatus('ok', 'READY', `${state.table} 已加载 ${data.total} 行`);
+    } catch (err) {
+      $('gridWrap').innerHTML = `<div class="empty">加载失败：${esc(err.message)}</div>`;
+      setStatus('error', 'ERROR', err.message);
+    }
+  }
+
+  function renderRows(data) {
+    const cols = data.columns;
+    $('rowsReadout').innerHTML = `<b>${data.total}</b> 条记录 · ${cols.length} 列`;
+    $('pagerInfo').textContent = `共 ${data.total} 行`;
+    $('pagerPage').textContent = `${data.page} / ${data.pages}`;
+    $('btnPrev').disabled = data.page <= 1;
+    $('btnNext').disabled = data.page >= data.pages;
+    if (!cols.length) {
+      $('gridWrap').innerHTML = '<div class="empty">该表没有列</div>';
+      return;
+    }
+    if (!data.rows.length) {
+      $('gridWrap').innerHTML = '<div class="empty">没有符合条件的记录</div>';
+      return;
+    }
+    const head = cols.map((c) => {
+      const sorted = state.orderBy === c.name ? `<span class="sort">${state.orderDir === 'asc' ? '▲' : '▼'}</span>` : '';
+      return `<th data-col="${esc(c.name)}" title="点击按 ${esc(c.name)} 排序">${esc(c.name)}${sorted}<span class="col-type">${esc(c.type || 'ANY')}</span></th>`;
+    }).join('') + '<th style="cursor:default">操作</th>';
+    const body = data.rows.map((r, idx) => `
+      <tr data-idx="${idx}">
+        ${cols.map((c) => {
+          const v = r.cells[c.name];
+          const expandable = isLongOrJson(v);
+          return `<td class="${expandable ? 'json-cell' : ''}" ${expandable ? `data-cell="${idx}" data-col="${esc(c.name)}" title="点击查看完整内容"` : ''}>${fmtCell(v)}</td>`;
+        }).join('')}
+        <td class="row-actions">
+          ${data.editable ? `<button class="mini" data-edit="${idx}">编辑</button><button class="mini danger" data-del="${idx}">删除</button>` : '<span class="null">只读</span>'}
+        </td>
+      </tr>`).join('');
+    $('gridWrap').innerHTML = `<table class="data-grid"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  }
+
+  // ---- 单元格查看器 ----
+  function openCellViewer(value, colName) {
+    state.rawCell = value === null ? 'NULL' : String(value);
+    state.prettyCell = isJsonLike(state.rawCell);
+    $('viewModalTitle').textContent = colName;
+    $('viewModalHint').textContent = `${state.rawCell.length} 字符`;
+    renderCellCode();
+    $('viewModal').classList.add('open');
+  }
+
+  function renderCellCode() {
+    let text = state.rawCell;
+    if (state.prettyCell) {
+      try { text = JSON.stringify(JSON.parse(state.rawCell), null, 2); } catch { /* 非合法 JSON 保持原文 */ }
+    }
+    $('cellCode').textContent = text;
+    $('btnToggleFormat').textContent = state.prettyCell ? '显示原文' : 'JSON 格式化';
+  }
+
+  // ---- 行编辑 ----
+  function openRowModal(mode, existing) {
+    state.modalMode = mode; state.modalRow = existing || null;
+    const info = state.tableInfo;
+    $('rowModalTitle').textContent = mode === 'insert' ? `新增行 · ${state.table}` : `编辑行 · ${state.table}`;
+    const pkSet = new Set(info.pk_columns || []);
+    const current = existing ? existing.cells : {};
+    $('rowForm').innerHTML = info.columns.map((c) => {
+      if (c.name === '__db_admin_rowid__') return '';
+      const val = current[c.name];
+      const multi = isJsonLike(val) || /json|text/i.test(c.type) || (val !== undefined && String(val).length > 160);
+      const value = val === null || val === undefined ? '' : String(val);
+      const locked = mode === 'edit' && pkSet.has(c.name);
+      const required = c.notnull && !c.pk && c.default === null;
+      const label = `<label>${esc(c.name)}<span class="type">${esc(c.type || 'ANY')}</span>${required ? '<span class="req">*</span>' : ''}${locked ? '<span class="type">[主键只读]</span>' : ''}</label>`;
+      const input = multi
+        ? `<textarea data-field="${esc(c.name)}" ${locked ? 'readonly' : ''} spellcheck="false">${esc(value)}</textarea>`
+        : `<input data-field="${esc(c.name)}" value="${esc(value)}" ${locked ? 'readonly' : ''}>`;
+      const actions = multi ? `<div class="field-actions"><button class="mini" data-format="${esc(c.name)}">格式化 JSON</button><button class="mini" data-null="${esc(c.name)}">设为 NULL</button></div>` : '';
+      return `<div class="field">${label}${input}${actions}</div>`;
+    }).join('');
+    $('rowModalHint').textContent = '留空写入 NULL · 主键只读';
+    $('rowModal').classList.add('open');
+  }
+
+  async function saveRow() {
+    const info = state.tableInfo;
+    const pkSet = new Set(info.pk_columns || []);
+    const values = {};
+    for (const el of $('rowForm').querySelectorAll('[data-field]')) {
+      const name = el.dataset.field;
+      if (state.modalMode === 'edit' && pkSet.has(name)) continue;
+      const raw = el.value;
+      values[name] = raw === '' ? null : raw;
+    }
+    try {
+      setStatus('busy', 'SAVE', '写入数据库…');
+      if (state.modalMode === 'insert') {
+        await api('/api/db/rows', { method: 'POST', body: JSON.stringify({ db: state.db, table: state.table, values }) });
+        $('rowModal').classList.remove('open');
+        await loadSchema();
+        state.page = state.pages;
+        await loadRows();
+        setStatus('ok', 'SAVED', '已新增一行');
+      } else {
+        await api('/api/db/rows', { method: 'PUT', body: JSON.stringify({ db: state.db, table: state.table, pk: state.modalRow.row_key, values }) });
+        $('rowModal').classList.remove('open');
+        await loadRows();
+        await loadSchema();
+        setStatus('ok', 'SAVED', '已更新当前行');
+      }
+    } catch (err) {
+      setStatus('error', 'ERROR', err.message);
+      alert('保存失败：' + err.message);
+    }
+  }
+
+  function askDelete(row) {
+    const key = JSON.stringify(row.row_key);
+    $('confirmText').innerHTML = `将从 <code>${esc(state.table)}</code> 永久删除该行：<br><code>${esc(key)}</code><br>此操作不可撤销。`;
+    state.confirmAction = async () => {
+      try {
+        setStatus('busy', 'DELETE', '删除行…');
+        await api('/api/db/rows', { method: 'DELETE', body: JSON.stringify({ db: state.db, table: state.table, pk: row.row_key }) });
+        $('confirmModal').classList.remove('open');
+        await loadRows();
+        await loadSchema();
+        setStatus('ok', 'DELETED', '已删除一行');
+      } catch (err) {
+        $('confirmModal').classList.remove('open');
+        setStatus('error', 'ERROR', err.message);
+      }
+    };
+    $('confirmModal').classList.add('open');
+  }
+
+  // ---- SQL 查询 ----
+  async function runSql() {
+    const sql = $('sqlInput').value.trim();
+    if (!sql) return;
+    $('sqlStatus').textContent = '执行中…';
+    $('sqlWrap').innerHTML = '<div class="skeleton"></div>';
+    try {
+      const data = await api('/api/db/sql', { method: 'POST', body: JSON.stringify({ db: state.db, sql }) });
+      $('sqlStatus').innerHTML = `<b>OK</b> · ${data.row_count} 行${data.truncated ? '（结果已截断至 500 行）' : ''} · ${data.elapsed_ms} ms`;
+      if (!data.columns.length) {
+        $('sqlWrap').innerHTML = '<div class="empty">语句执行成功，无返回列</div>';
+        return;
+      }
+      const head = data.columns.map((c) => `<th>${esc(c)}</th>`).join('');
+      const body = data.rows.map((r, idx) => `<tr data-idx="${idx}">${data.columns.map((c) => `<td class="${isLongOrJson(r[c]) ? 'json-cell' : ''}" data-sql-cell="${esc(c)}">${fmtCell(r[c])}</td>`).join('')}</tr>`).join('');
+      $('sqlWrap').innerHTML = `<table class="data-grid"><thead><tr>${head}</tr></thead><tbody>${body || '<tr><td colspan="' + data.columns.length + '">无结果</td></tr>'}</tbody></table>`;
+      state.sqlRows = data.rows;
+      setStatus('ok', 'SQL OK', `查询返回 ${data.row_count} 行 · ${data.elapsed_ms} ms`);
+    } catch (err) {
+      $('sqlStatus').innerHTML = `<span style="color:var(--danger)">ERROR</span> · ${esc(err.message)}`;
+      $('sqlWrap').innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+      setStatus('error', 'SQL ERR', err.message);
+    }
+  }
+
+  // ---- 事件绑定 ----
+  $('dbSelect').addEventListener('change', (e) => { state.db = e.target.value; state.table = ''; loadSchema(); });
+  $('btnRefreshDb').addEventListener('click', loadDatabases);
+  $('tableList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-table]');
+    if (btn) selectTable(btn.dataset.table);
+  });
+
+  document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => {
+    state.tab = tab.dataset.tab;
+    document.querySelectorAll('.tab').forEach((t) => {
+      const active = t === tab;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', String(active));
+    });
+    $('view-rows').classList.toggle('active', state.tab === 'rows');
+    $('view-sql').classList.toggle('active', state.tab === 'sql');
+  }));
+
+  let searchTimer;
+  $('searchInput').addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { state.q = e.target.value.trim(); state.page = 1; loadRows(); }, 260);
+  });
+  $('pageSize').addEventListener('change', (e) => { state.pageSize = Number(e.target.value); state.page = 1; loadRows(); });
+  $('btnRefreshRows').addEventListener('click', () => { loadSchema(); });
+  $('btnPrev').addEventListener('click', () => { if (state.page > 1) { state.page--; loadRows(); } });
+  $('btnNext').addEventListener('click', () => { if (state.page < state.pages) { state.page++; loadRows(); } });
+
+  $('gridWrap').addEventListener('click', (e) => {
+    const th = e.target.closest('th[data-col]');
+    if (th) {
+      const col = th.dataset.col;
+      if (state.orderBy === col) state.orderDir = state.orderDir === 'asc' ? 'desc' : 'asc';
+      else { state.orderBy = col; state.orderDir = 'asc'; }
+      state.page = 1;
+      loadRows();
+      return;
+    }
+    const cell = e.target.closest('td[data-cell]');
+    if (cell) {
+      openCellViewer(state.rows[Number(cell.dataset.cell)].cells[cell.dataset.col], cell.dataset.col);
+      return;
+    }
+    const edit = e.target.closest('[data-edit]');
+    if (edit) { openRowModal('edit', state.rows[Number(edit.dataset.edit)]); return; }
+    const del = e.target.closest('[data-del]');
+    if (del) { askDelete(state.rows[Number(del.dataset.del)]); }
+  });
+
+  $('btnInsert').addEventListener('click', () => openRowModal('insert', null));
+  $('btnCancelRow').addEventListener('click', () => $('rowModal').classList.remove('open'));
+  $('btnSaveRow').addEventListener('click', saveRow);
+  $('rowForm').addEventListener('click', (e) => {
+    const fmt = e.target.closest('[data-format]');
+    if (fmt) {
+      const el = $('rowForm').querySelector(`[data-field="${CSS.escape(fmt.dataset.format)}"]`);
+      try { el.value = JSON.stringify(JSON.parse(el.value || '{}'), null, 2); }
+      catch { setStatus('error', 'JSON', '字段不是合法 JSON'); }
+      return;
+    }
+    const nul = e.target.closest('[data-null]');
+    if (nul) $('rowForm').querySelector(`[data-field="${CSS.escape(nul.dataset.null)}"]`).value = '';
+  });
+
+  $('btnCloseView').addEventListener('click', () => $('viewModal').classList.remove('open'));
+  $('btnToggleFormat').addEventListener('click', () => { state.prettyCell = !state.prettyCell; renderCellCode(); });
+  $('btnCopyCell').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('cellCode').textContent); setStatus('ok', 'COPIED', '单元格内容已复制'); }
+    catch { setStatus('error', 'COPY ERR', '浏览器阻止了剪贴板访问'); }
+  });
+
+  $('btnCancelConfirm').addEventListener('click', () => { state.confirmAction = null; $('confirmModal').classList.remove('open'); });
+  $('btnOkConfirm').addEventListener('click', () => { if (state.confirmAction) state.confirmAction(); });
+
+  function exportUrl(format) {
+    const params = new URLSearchParams({ db: state.db, table: state.table, format, q: state.q, order_dir: state.orderDir });
+    if (state.orderBy) params.set('order_by', state.orderBy);
+    return '/api/db/export?' + params;
+  }
+  $('btnExportCsv').addEventListener('click', () => { if (state.table) window.location.href = exportUrl('csv'); });
+  $('btnExportJson').addEventListener('click', () => { if (state.table) window.location.href = exportUrl('json'); });
+
+  $('btnRunSql').addEventListener('click', runSql);
+  $('sqlWrap').addEventListener('click', (e) => {
+    const cell = e.target.closest('[data-sql-cell]');
+    if (cell && state.sqlRows) {
+      const row = state.sqlRows[Number(cell.closest('tr').dataset.idx)];
+      openCellViewer(row[cell.dataset.sqlCell], cell.dataset.sqlCell);
+    }
+  });
+  $('sqlInput').addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') runSql(); });
+  document.querySelectorAll('[data-sample]').forEach((btn) => btn.addEventListener('click', () => {
+    $('sqlInput').value = btn.dataset.sample;
+    runSql();
+  }));
+
+  document.querySelectorAll('.modal-mask').forEach((mask) => mask.addEventListener('click', (e) => {
+    if (e.target === mask) mask.classList.remove('open');
+  }));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') document.querySelectorAll('.modal-mask.open').forEach((m) => m.classList.remove('open'));
+  });
+
+  loadDatabases();
+})();
+</script>
+</body>
+</html>

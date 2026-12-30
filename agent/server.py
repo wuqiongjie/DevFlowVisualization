@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .config import ROOT, get_settings
+from .db_admin import router as db_admin_router
 from .mcp_client import MCPManager
 from .presets import resolved_tone_id, tone_catalog
 from .runner import run_agent
@@ -129,6 +130,15 @@ async def _chat_events(
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(ROOT / "index.html", media_type="text/html; charset=utf-8")
+
+
+@app.get("/db")
+async def db_admin_page() -> FileResponse:
+    """SQLite 内容管理页面：浏览表结构、增删改行、只读 SQL 与导出。"""
+    return FileResponse(ROOT / "db-admin.html", media_type="text/html; charset=utf-8")
+
+
+app.include_router(db_admin_router)
 
 
 @app.get("/api/health")
